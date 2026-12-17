@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+base="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/zeus-remote-vnc"
+mkdir -p -m 700 "$base"
+export DISPLAY=:72
+export XAUTHORITY="$base/xauthority"
+export PATH="$HOME/.local/bin:$PATH"
+export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE DESKTOP_SESSION=xfce
+unset WAYLAND_DISPLAY SESSION_MANAGER GDMSESSION GNOME_DESKTOP_SESSION_ID
+case "${1:-}" in
+  start)
+    tmp=$(mktemp "$base/pass.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    tigervncpasswd -f >"$tmp"
+    test "$(wc -c <"$tmp")" = 8
+    mv "$tmp" "$base/pass"
+    systemctl --user start zeus-remote-display.service
+    for n in {1..100}; do
+        [[ -S "$base/rfb" && -e "$base/ready" ]] && xdpyinfo >/dev/null 2>&1 && { echo 'Zeus virtual desktop ready'; exit 0; }
+        sleep 0.2
+    done
+    journalctl --user -u zeus-remote-display.service -n 6 --no-pager >&2
+    exit 1
+    ;;
+  status)
+    systemctl --user is-active zeus-remote-display.service
+    xdpyinfo |grep 'dimensions:'
+    xwininfo -root -tree |grep -Ei 'terminator|xfce4-panel|xfdesktop' | head -6
+    ;;
+  stop)
+    systemctl --user stop zeus-remote-display.service
+    rm -f "$base/pass" "$base/rfb" "$XAUTHORITY"
+    ;;
+  server)
+    test -s "$base/pass"
+    test ! -e /tmp/.X11-unix/X72
+    rm -f "$base/rfb" "$base/ready"
+    touch "$XAUTHORITY"
+    xauth -f "$XAUTHORITY" add :72 . "$(openssl rand -hex 16)"
+    Xtigervnc :72 -geometry 2560x1440 -depth 24 -desktop 'Zeus Ubuntu' \
+      -auth "$XAUTHORITY" -nolisten tcp -rfbport -1 -localhost yes \
+      -rfbunixpath "$base/rfb" -rfbunixmode 0600 -SecurityTypes VncAuth \
+      -PasswordFile "$base/pass" -AlwaysShared=0 -DisconnectClients=1 &
+    server=$!
+    for n in {1..60}; do
+        xdpyinfo >/dev/null 2>&1 && break
+        kill -0 "$server" || exit 1
+        sleep 0.2
+    done
+    xdpyinfo >/dev/null
+    unset DBUS_SESSION_BUS_ADDRESS
+    exec dbus-run-session -- "$0" desktop
+    ;;
+  desktop)
+    cd "$HOME/zeus"
+    xsetroot -solid '#223548'
+    xfwm4 --compositor=off &
+    wm=$!
+    sleep 1
+    xfsettingsd --no-daemon &
+    xfdesktop &
+    xfce4-panel --disable-wm-check &
+    sleep 1
+    terminator -u --working-directory="$HOME/zeus" &
+    sleep 1
+    kill -0 "$wm"
+    touch "$base/ready"
+    wait "$wm"
+    ;;
+  *) echo 'Usage: zeus-desktop {start|status|stop}' >&2; exit 2 ;;
+esac

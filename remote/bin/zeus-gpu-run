@@ -1,0 +1,18 @@
+#!/bin/bash
+# Run a CUDA compute container. Prefer NVIDIA Container Toolkit; the fallback
+# exposes only the display-independent GPU devices and read-only driver files.
+set -euo pipefail
+if (( $# == 0 )); then set -- --rm --pull=never zeus-check:local; fi
+if docker info --format '{{json .Runtimes}}' | grep -q '"nvidia"'; then
+    exec docker run --gpus all "$@"
+fi
+opts=()
+for dev in /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia[0-9]*; do
+    [[ -c "$dev" ]] && opts+=(--device "$dev:$dev:rw")
+done
+opts+=(--mount "type=bind,src=/usr/bin/nvidia-smi,dst=/usr/bin/nvidia-smi,readonly")
+for lib in /lib/x86_64-linux-gnu/{libnvidia-ml.so.1,libcuda.so.1,libnvidia-ptxjitcompiler.so.1,libnvidia-nvvm.so.4,libnvidia-gpucomp.so.*}; do
+    [[ -f "$lib" ]] || continue
+    opts+=(--mount "type=bind,src=$(readlink -f "$lib"),dst=/usr/local/nvidia/lib64/${lib##*/},readonly")
+done
+exec docker run "${opts[@]}" -e LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/cuda/lib64 "$@"

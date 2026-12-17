@@ -1,0 +1,14 @@
+.DS_Store
+build/
+dist/
+*.xcuserstate
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.pem
+*.key
+*.p12
+.history/
+.vscode/
+*.log

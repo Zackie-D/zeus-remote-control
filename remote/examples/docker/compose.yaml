@@ -1,0 +1,5 @@
+name: zeus-check
+services:
+  check:
+    build: .
+    image: zeus-check:local

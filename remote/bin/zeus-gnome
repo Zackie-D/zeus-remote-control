@@ -1,0 +1,65 @@
+#!/bin/bash
+# Share the Ubuntu user's current GNOME Xorg session only for the life of this SSH channel.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+server="$HOME/.local/opt/zeus-tigervnc-1.13.1/usr/bin/X0tigervnc"
+[[ -x "$server" ]] || server=$(command -v X0tigervnc || true)
+[[ -x "$server" ]] || fail '缺少 Ubuntu 原生桌面组件。'
+envlines="$(systemctl --user show-environment)"
+envkey() { printf '%s\n' "$envlines" | sed -n "s/^$1=//p"; }
+[[ "$(envkey XDG_SESSION_TYPE)" == x11 && "$(envkey XDG_CURRENT_DESKTOP)" == *GNOME* ]] || fail '请先登录 Ubuntu 的 GNOME X11 会话，或选择「工具与设置」中的无屏备用桌面。'
+export DISPLAY="$(envkey DISPLAY)"
+export XAUTHORITY="$(envkey XAUTHORITY)"
+unset envlines
+[[ "$DISPLAY" =~ ^:[0-9]+(\.[0-9]+)?$ && "$DISPLAY" != :72 && -r "$XAUTHORITY" ]] || fail '当前没有可连接的 GNOME 主桌面。'
+xdpyinfo >/dev/null 2>&1 || fail 'GNOME 主桌面暂不可用，请确认你已登录 Ubuntu。'
+xrandr --listactivemonitors | grep -E '^Monitors: [1-9]' >/dev/null || fail '主桌面暂无活动显示输出。需要无屏连接时，请从「工具与设置」打开备用桌面。'
+base="/run/user/$(id -u)/zeus-remote-gnome"
+mkdir -p -m 700 "$base"
+exec 9>"$base/lock"
+flock -n 9 || fail '已有 Zeus 连接正在共享原生桌面。'
+pid=
+cleanup() {
+    # Revoke the socket immediately. Some X0tigervnc builds linger in poll after
+    # a client leaves during negotiation. Signal only our own direct child.
+    rm -f -- "$base/pass" "$base/rfb"
+    if [[ -n "$pid" ]]; then
+        for attempt in {1..20}; do
+            [[ -r /proc/$pid/status ]] || break
+            [[ "$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)" == "$$" ]] || break
+            if (( attempt == 20 )); then
+                kill -KILL "$pid" 2>/dev/null || :
+            else
+                if (( attempt == 1 )); then kill -TERM "$pid" 2>/dev/null || :; fi
+                sleep .08
+            fi
+        done
+        wait "$pid" 2>/dev/null || :
+    fi
+}
+trap cleanup EXIT
+trap 'exit 0' HUP TERM INT
+IFS= read -r password || exit 1
+[[ "$password" =~ ^[a-zA-Z0-9]{8}$ ]] || fail '请重新连接以生成新的临时密码。'
+printf '%s\n' "$password" | tigervncpasswd -f > "$base/pass"
+unset password
+[[ "$(stat -c %s "$base/pass")" == 8 ]]
+rm -f -- "$base/rfb"
+"$server" -display "$DISPLAY" -rfbport -1 -rfbunixpath "$base/rfb" -rfbunixmode 0600 \
+  -SecurityTypes VncAuth -PasswordFile "$base/pass" -localhost=1 -desktop 'Zeus - Ubuntu GNOME' \
+  -FrameRate 60 -AcceptSetDesktopSize=0 -DisconnectClients=0 -MaxDisconnectionTime=180 \
+  </dev/null >"$base/status.log" 2>&1 &
+pid=$!
+for i in {1..100}; do
+    kill -0 "$pid" 2>/dev/null || fail '原生桌面共享未能启动。请确认 GNOME 已登录。'
+    if [[ -S "$base/rfb" && "$(stat -c %a "$base/rfb")" == 600 ]]; then break; fi
+    sleep .05
+done
+[[ -S "$base/rfb" && "$(stat -c %a "$base/rfb")" == 600 ]] || fail '原生桌面连接超时。'
+printf 'ZEUS_READY\n'
+while kill -0 "$pid" 2>/dev/null; do
+    if IFS= read -r -t 1 _; then break; else rc=$?; fi
+    if ((rc <= 128)); then break; fi
+done

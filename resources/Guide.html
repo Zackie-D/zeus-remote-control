@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zeus Remote · 快速开始</title>
+<style>
+:root{color-scheme:light dark;--ink:#19233e;--bg:#f4f6fb;--box:white;--muted:#515d76;--brand:#443ac7;--line:#dfe4f1}
+@media(prefers-color-scheme:dark){:root{--ink:#eef2ff;--bg:#161822;--box:#202433;--muted:#bdc5dc;--brand:#b4bcff;--line:#3c4256}}
+body{margin:0;font:16px/1.7 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:820px;margin:auto;padding:52px 5% 100px}
+header{display:flex;align-items:center;gap:16px}img{width:84px}h1,h2,h3,p{margin:0 0 8px}header h1{font-size:32px;margin:0;letter-spacing:-.8px}
+h2{margin-top:36px;font-size:22px}h3{font-size:16px;color:var(--brand)}section{background:var(--box);border:1px solid var(--line);border-radius:16px;padding:20px 24px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}p,li{color:var(--muted)}strong{color:var(--ink)}a{color:var(--brand)}
+code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}ol{margin:0;padding-left:22px}section>:last-child{margin-bottom:0}
+@media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:24px}}
+</style>
+<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.0.0</p></div></header>
+<h2>第一次连接</h2>
+<section><ol><li>点顶栏闪电，选择<strong>添加主机</strong>。填远端 IP 或域名、SSH 端口和用户名。远端须已开启 SSH。</li>
+<li>选择<strong>密码</strong>或<strong>SSH 密钥</strong>。密码在 SSH 提示时输入。使用密钥时，远端需已登记公钥，Mac 选择对应私钥，或留空使用默认密钥和代理。首次连接请向管理员核对主机指纹。</li>
+<li>点<strong>保存并连接</strong>。通过「切换主机」添加、编辑、移除或切换目标。需要登录自启时，在「工具与设置」中开启。</li></ol></section>
+<h2>选择工作方式</h2>
+<div class="grid"><section><h3>Ubuntu 桌面</h3><p>选择<strong>一键配置 Ubuntu 并访问桌面</strong>，在终端完成 sudo 验证。应用会安装基础开发组件并打开 VS Code。GNOME 需已登录 X11 且有活动显示输出，按提示复制临时口令到 Mac 屏幕共享。</p></section>
+<section><h3>云端 Linux</h3><p>选择<strong>SSH + VS Code 打开工作区</strong>，自动检查并安装 Remote - SSH，打开 <code>~/zeus</code>。也可以输入远程绝对路径。仅连接时无需管理员权限。基础环境安装仅支持 Ubuntu。</p></section></div>
+<h2>日常开发</h2>
+<section><p><strong>远程终端</strong> 优先使用 iTerm2，缺少时打开系统终端。配置后的会话启用 Zsh，个人 .zshrc 保留。安装 Miniforge 后，使用 <code>conda activate mujoco</code>。</p>
+<p><strong>工作区扩展</strong> 在 VS Code 的远程窗口连接成功后，选择「工具与设置 → 同步 VS Code 扩展」。界面扩展保留在 Mac。仅在信任该主机时启用 Mac 代理通道，远端使用 <code>proxyon</code> 和 <code>proxyoff</code>。</p>
+<p><strong>显示和仿真</strong> 原生共享与 Moonlight 显示当前主屏，后者需另装 Sunshine 和 Moonlight 并配对。完全无屏时在「工具与设置」开启独立 Xfce。断开隧道保留窗口，停止桌面会关闭该桌面的程序。</p>
+<p><strong>切换和关闭</strong> 切换前先结束串流、代理或桌面隧道，等待写入完成。断开当前连接不会关闭独立的 VS Code 窗口和终端。长任务可在 tmux 中运行。</p></section>
+<h2>工程同步</h2><section>
+<p>在 Mac 的 <code>~/zeus</code> 下放置工程。首次选「添加 Mac 工程」，两端都有同名目录时选「绑定已有工程」。列表按主机隔离。每次预览并确认，只同步一个工程。</p>
+<p>Mac 拉取新提交后选 <strong>Mac → Ubuntu</strong>。Ubuntu 提交后选 <strong>Ubuntu → Mac</strong>，在 Mac 查看 <code>git status -sb</code> 和 <code>git log -3</code> 再手动推送。双向冲突保留双方，分叉时停止。</p>
+<p><strong>请确认目标可信。</strong> 同步覆盖隐藏文件、忽略文件和 Git 元数据，可能包含 .env、密钥和本地数据。目标 Git 的生效配置及钩子保留。普通文件覆盖前留存备份，快照和日志详见仓库说明。</p></section>
+<h2>遇到问题</h2><section><p>选择「切换主机 → 复制 SSH 别名」，在终端执行 <code>ssh 别名</code>。主机密钥变更时先核实身份。进入「工具与设置 → 打开配置目录」查看主机与备份。请勿上传该目录。</p><a href="https://github.com/Zackie-D/zeus-remote-control">项目仓库与安装说明 ↗</a></section></main></html>

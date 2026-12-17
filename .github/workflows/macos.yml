@@ -1,0 +1,25 @@
+name: Build and verify macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  universal:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check scripts, SSH profiles and menu
+        run: bash scripts/test.sh
+      - name: Build both architectures and verify the archive
+        run: bash scripts/package.sh
+      - name: Save app and SHA-256 checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zeus-Remote-macOS
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*.sha256

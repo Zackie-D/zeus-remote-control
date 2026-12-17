@@ -1,0 +1,8 @@
+[Unit]
+Description=Zeus on-demand desktop stream (X11 and NVENC)
+After=graphical-session.target
+PartOf=graphical-session.target
+[Service]
+ExecStart=/usr/bin/sunshine %h/.config/sunshine/sunshine.conf
+TimeoutStopSec=10
+UMask=0077

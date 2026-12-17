@@ -1,2 +1,52 @@
-# zeus-remote-control
-用于mac连接远程开发主机或开发环境的一体化管理工具
+# Zeus Remote
+
+**在 macOS 菜单栏管理 Ubuntu 桌面和 Linux 开发服务器。** 用闪电菜单切换主机、打开 VS Code 和 iTerm2、连接桌面、按工程交换改动。适合 Mac 写代码、Linux 运行 GPU 任务、Mac 管理 Git 远端的工作方式。
+
+[安装](#安装) · [首次连接](#首次连接) · [操作手册](docs/使用与迁移.md) · [工程同步](docs/工程同步.md) · [开发与发布](docs/开发与发布.md) · [变更记录](CHANGELOG.md)
+
+## 安装
+
+适用于 macOS 14 及以上，支持 Apple Silicon 和 Intel。需要 Apple Command Line Tools 自带的 Git 和 Python 3.9+。先装好 [VS Code](https://code.visualstudio.com/) 和 [iTerm2](https://iterm2.com/)。没有 iTerm2 时会使用系统终端。桌面、容器和仿真组件按需安装。
+
+**从仓库安装**　下载 [v1.0.0 源码](https://github.com/Zackie-D/zeus-remote-control/archive/refs/tags/v1.0.0.zip) 并解压，双击 `Install.command`。也可以在已获仓库访问权限的 Mac 上执行以下命令。
+
+```bash
+git clone --branch v1.0.0 https://github.com/Zackie-D/zeus-remote-control.git
+cd zeus-remote-control
+bash Install.command
+```
+
+首次缺少编译工具时，先完成 `xcode-select --install`，然后重跑安装。安装器只编译当前 Mac 的架构，验证签名并安装到 `~/Applications/Zeus Remote.app`。如已使用 GitHub SSH，也可改用 `git@github.com:Zackie-D/zeus-remote-control.git`。
+
+**使用通用安装包**　如果拿到 `Zeus-Remote-1.0.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.0.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
+
+## 首次连接
+
+1. 打开 **Zeus Remote**，点顶栏闪电 → **添加主机**。选择「Ubuntu 桌面」或「Linux 服务器」，填主机名或 IP、SSH 端口、远端用户名。
+2. 选 **SSH 密钥** 或 **密码**。密钥模式下，远端需提前登记公钥，Mac 选择配对的私钥，或留空使用默认密钥和 SSH Agent。密码模式由 OpenSSH 在连接时询问。首次登录请核对主机指纹。
+3. 选择 **保存并连接**。工具创建专属 SSH 别名和远端 `~/zeus`，不保存密码。无需连接时可选择「仅保存」。
+4. 按需求执行下表操作。每台主机的工作区列表、工程映射和同步记录独立保存。
+
+| 想做什么 | 顶栏入口 | 需要什么 |
+| --- | --- | --- |
+| 打开远程代码 | SSH + VS Code 打开工作区 | 能通过 SSH 登录，自动检查并安装 Remote - SSH |
+| 进入云服务器已有目录 | VS Code 打开远程路径 | 例如 `/srv/project`，已有目录使用绝对路径 |
+| 打开远程 Shell | SSH 终端 | iTerm2 优先，系统终端备用 |
+| 配好 Ubuntu 桌面开发机 | 一键配置 Ubuntu 并访问桌面 | Ubuntu 24.04 为验证基线，安装缺失包时需 sudo，原生共享需已登录 GNOME X11 |
+| 只配置 Ubuntu 服务器 | 配置 Ubuntu 开发环境 | 使用服务器类型，跳过图形组件 |
+| 带回开发机上的提交 | 工程同步 → 工程 → Ubuntu → Mac | 先预览并确认，Git 推送由自己完成 |
+| 切换或关闭 | 断开当前连接、切换主机、退出 Zeus | 先结束串流、同步和配置，外部编辑器和终端独立保留 |
+
+## 功能边界
+
+- **一键配置** 会检查缺失软件包，在终端执行 Ubuntu 安装并配置 Zeus 专用 Zsh、Git、tmux、Python 和用户级工具，随后请求打开远程 VS Code。桌面模式还会安装 TigerVNC、Terminator 和无屏 Xfce 组件，再连接当前 GNOME 桌面。初次 SSH 信任、密码、sudo 和桌面口令仍由本人确认。
+- **云端连接** 不需要桌面或显卡。其他 Linux 发行版使用 SSH 和 VS Code 快捷入口。远端要满足 [Remote - SSH 运行要求](https://code.visualstudio.com/docs/remote/ssh)。主机概览、文件同步及扩展同步需要远端 Python 3.9+。若仅有基础 Shell，可先用 SSH 终端。
+- **桌面访问** 通过 SSH 隧道与 Mac「屏幕共享」连接。GNOME 原生共享需要 Xorg 和活动输出，未支持直接镜像 Wayland。无屏时可以使用独立 Xfce。Moonlight、Sunshine、Docker、GPU 驱动和模型环境有各自的准备步骤。
+- **工程同步** 默认手动，包含 Git 历史、隐藏和被忽略文件。敏感文件也可能被传输，只对可信机器启用。请先阅读[冲突与备份规则](docs/工程同步.md)。
+- **隐私** 不上传主机列表、工程或凭据。首次安装依赖和扩展时会访问相应软件源。代理通道需单独开启。
+
+## 更新与维护
+
+工具与设置 → 版本与更新 可打开标签列表。退出新版应用并更新源码后重跑 `bash Install.command`。如果从更早的单机工具 Zeus 迁移，参照[旧版迁移](docs/使用与迁移.md#旧版迁移)重新绑定工程。注册表和快照保存在用户目录，不随应用包替换。
+
+本仓库以 **v1.0.0** 作为正式版本起点。贡献前可执行 `bash scripts/test.sh`。架构、构建、回归测试和发布方法见[维护指南](docs/开发与发布.md)。

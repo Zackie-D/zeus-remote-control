@@ -1,0 +1,7 @@
+#!/bin/bash
+cd "$HOME/zeus" || exit 1
+if command -v zsh >/dev/null; then
+    export ZDOTDIR="$HOME/.local/share/zeus-remote/zsh"
+    exec zsh -i
+fi
+exec "$SHELL" -l

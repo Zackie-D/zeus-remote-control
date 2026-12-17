@@ -1,0 +1,9 @@
+[Unit]
+Description=Zeus independent virtual X11 desktop (SSH access only)
+[Service]
+Type=simple
+ExecStart=%h/.local/share/zeus-remote/bin/zeus-desktop server
+WorkingDirectory=%h/zeus
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=8

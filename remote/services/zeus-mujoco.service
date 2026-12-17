@@ -1,0 +1,8 @@
+[Unit]
+Description=MuJoCo Studio for the Mac workstation
+[Service]
+Type=simple
+ExecStart=%h/.local/share/zeus-remote/bin/mujoco-web
+WorkingDirectory=%h/.local/share/zeus-remote/examples
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
