@@ -171,6 +171,10 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tools.autoenablesItems = false
         if active != nil {
             add(tools, "编辑主机与端口…", "slider.horizontal.3", "editHost")
+            let compression = add(
+                tools, "SSH 传输压缩", "arrow.down.right.and.arrow.up.left", "compression", enabled: !busy)
+            compression.state = compressionEnabled ? .on : .off
+            compression.toolTip = "按主机保存，适合低带宽连接。下次新建 SSH 连接时生效。"
             add(
                 tools, "一键配置 SSH 和 VS Code", "chevron.left.forwardslash.chevron.right", "code",
                 enabled: jobs["code"] == nil)
@@ -305,6 +309,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "mujoco":
             if jobs["mujoco"]?.ready == true { openWeb() } else { run("mujoco") }
         case "endweb": disconnect("mujoco")
+        case "compression": toggleCompression()
         case "proxy": toggleProxy()
         case "diagnose": run("diagnose", [String(jobs["proxy"]?.proxyPort ?? 0)])
         case "moonlight":

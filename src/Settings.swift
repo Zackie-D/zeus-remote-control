@@ -114,6 +114,21 @@ final class HostEditor: NSView {
 
 extension Zeus {
     var active: Host? { profiles.active }
+    var compressionFlag: URL? { active.map { store.state($0).appendingPathComponent("ssh-compression") } }
+    var compressionEnabled: Bool {
+        guard let file = compressionFlag else { return false }
+        return (try? Data(contentsOf: file)) == Data("1".utf8)
+    }
+    func toggleCompression() {
+        guard let file = compressionFlag else { return }
+        let enable = !compressionEnabled
+        do {
+            try store.write(Data((enable ? "1" : "0").utf8), file)
+            message(enable ? "已启用 SSH 传输压缩" : "已停用 SSH 传输压缩", "只影响当前主机的新 SSH 连接。请在工作保存后断开当前连接，再从 Zeus 打开工作区。")
+        } catch {
+            message("压缩设置未保存", error.localizedDescription)
+        }
+    }
     var busy: Bool {
         installing || jobs.keys.contains(where: { !["overview", "disconnect", "proxy"].contains($0) })
     }

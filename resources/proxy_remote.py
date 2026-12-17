@@ -23,10 +23,56 @@ def url(port):
     return f"http://127.0.0.1:{port}"
 
 
+def kernel_listeners(port):
+    """Use the current network namespace on minimal Linux images without iproute2."""
+    found = []
+    for table, digits in (("tcp", 8), ("tcp6", 32)):
+        try:
+            rows = Path("/proc/net", table).read_text().splitlines()
+            if (
+                not rows
+                or "local_address" not in rows[0]
+                or "st" not in rows[0].split()
+            ):
+                raise ValueError("invalid header")
+            for row in rows[1:]:
+                fields = row.split()
+                address, number = fields[1].split(":")
+                if not (
+                    re.fullmatch(r"[a-fA-F0-9]+", address)
+                    and len(address) == digits
+                    and re.fullmatch(r"[a-fA-F0-9]{4}", number)
+                    and re.fullmatch(r"[a-fA-F0-9]{2}", fields[3])
+                ):
+                    raise ValueError("invalid socket table")
+                if int(fields[3], 16) != 10 or int(number, 16) != port:
+                    continue
+                # Only a single IPv4 127.0.0.1 binding passes check_listener().
+                if table == "tcp":
+                    host = socket.inet_ntoa(int(address, 16).to_bytes(4, sys.byteorder))
+                else:
+                    host = "[IPv6]"
+                found.append(f"{host}:{port}")
+        except FileNotFoundError:
+            if table == "tcp6" and not Path("/proc/net/if_inet6").exists():
+                continue
+            raise RuntimeError(
+                "缺少 ss，且系统未提供完整的 TCP 监听表。请安装 iproute2。"
+            ) from None
+        except (OSError, ValueError, IndexError):
+            raise RuntimeError(
+                "无法核验远端回环监听。请允许读取 /proc/net/tcp 或安装 iproute2。"
+            ) from None
+    return found
+
+
 def listeners(port):
-    rows = subprocess.check_output(
-        ["ss", "-H", "-ltn", "sport = :" + str(port)], text=True, timeout=5
-    )
+    try:
+        rows = subprocess.check_output(
+            ["ss", "-H", "-ltn", "sport = :" + str(port)], text=True, timeout=5
+        )
+    except FileNotFoundError:
+        return kernel_listeners(port)
     return [line.split()[3] for line in rows.splitlines() if line.strip()]
 
 
@@ -94,11 +140,66 @@ def put(path, data, expected):
 
 
 @contextlib.contextmanager
+def env_file(rc, base, guard, block):
+    if rc.is_symlink() or (rc.exists() and not rc.is_file()):
+        raise RuntimeError("启动文件不可安全修改")
+    existed = rc.exists()
+    original = rc.read_bytes() if existed else b""
+    if b"# >>> Zeus Remote proxy " in original:
+        raise RuntimeError("发现未清理的 Zeus 代理片段，请检查启动文件。")
+    if existed:
+        backup = base / (guard.name + rc.name + ".before")
+        with backup.open("xb") as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write(original)
+    # Noninteractive Bash often returns early. Other profiles run first
+    # so their existing proxy exclusions are included.
+    append = rc.name != ".bashrc" and bool(original)
+    if append:
+        block = b"\n" + block
+    put(
+        rc,
+        original + block if append else block + original,
+        original if existed else None,
+    )
+    try:
+        yield
+    finally:
+        if rc.is_file() and not rc.is_symlink():
+            current = rc.read_bytes()
+            if block in current:
+                restored = current.replace(block, b"", 1)
+                if not existed and not restored:
+                    rc.unlink()
+                else:
+                    put(rc, restored, current)
+            else:
+                print(
+                    "启动文件被编辑，已停用代理，请检查 Zeus 标记。",
+                    file=sys.stderr,
+                )
+        if (
+            existed
+            and rc.is_file()
+            and not rc.is_symlink()
+            and rc.read_bytes() == original
+        ):
+            backup.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
 def scoped_env(home, shell, connection, port):
     name = {"zsh": ".zshenv", "bash": ".bashrc"}.get(Path(shell).name)
     if not name:
         raise RuntimeError("远端代理注入支持 Bash 和 Zsh。")
-    rc = home / name
+    files = [home / name]
+    if name == ".bashrc":
+        # OpenSSH runs a login shell when Remote-SSH sends the setup script
+        # on stdin. Bash reads only the first available login profile.
+        profiles = [home / f for f in (".bash_profile", ".bash_login", ".profile")]
+        files.append(
+            next((f for f in profiles if f.exists() or f.is_symlink()), profiles[-1])
+        )
     base = home / ".local/share/zeus-remote/proxy"
     if not base.resolve().is_relative_to(home.resolve()):
         raise RuntimeError("代理目录越界")
@@ -110,52 +211,15 @@ def scoped_env(home, shell, connection, port):
             raise RuntimeError("远端账号已有 Zeus 代理会话，未接管。")
         guard = base / os.urandom(12).hex()
         block = rc_block(connection, port, guard)
-        if rc.is_symlink() or (rc.exists() and not rc.is_file()):
-            raise RuntimeError("启动文件不可安全修改")
-        existed = rc.exists()
-        original = rc.read_bytes() if existed else b""
-        if b"# >>> Zeus Remote proxy " in original:
-            raise RuntimeError("发现未清理的 Zeus 代理片段，请检查启动文件。")
-        if existed:
-            backup = base / (guard.name + ".before")
-            with backup.open("xb") as file:
-                os.fchmod(file.fileno(), 0o600)
-                file.write(original)
-        # Bash commonly returns early for ssh commands. Zsh can merge the
-        # user's existing .zshenv proxy exclusions after evaluating that file.
-        append = name == ".zshenv" and bool(original)
-        if append:
-            block = b"\n" + block
-        put(
-            rc,
-            original + block if append else block + original,
-            original if existed else None,
-        )
-        try:
-            guard.touch(mode=0o600)
-            yield
-        finally:
-            guard.unlink(missing_ok=True)
-            if rc.is_file() and not rc.is_symlink():
-                current = rc.read_bytes()
-                if block in current:
-                    restored = current.replace(block, b"", 1)
-                    if not existed and not restored:
-                        rc.unlink()
-                    else:
-                        put(rc, restored, current)
-                else:
-                    print(
-                        "启动文件被编辑，已停用代理，请检查 Zeus 标记。",
-                        file=sys.stderr,
-                    )
-            if (
-                existed
-                and rc.is_file()
-                and not rc.is_symlink()
-                and rc.read_bytes() == original
-            ):
-                backup.unlink(missing_ok=True)
+
+        with contextlib.ExitStack() as stack:
+            for rc in files:
+                stack.enter_context(env_file(rc, base, guard, block))
+            try:
+                guard.touch(mode=0o600)
+                yield
+            finally:
+                guard.unlink(missing_ok=True)
 
 
 def matches(env, port):

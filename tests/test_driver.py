@@ -101,4 +101,17 @@ if "--list-extensions" in sys.argv and (root/"ext").exists(): print((root/"ext")
             self.assertEqual(args[-2],ALIAS)
             self.assertNotIn("-p",args)
 
+
+    def test_compression_only_for_selected_host_with_saved_flag(self):
+        config=self.home/".ssh/zeus-remote.conf"
+        state=self.home/"Library/Application Support/Zeus Remote/hosts"/ALIAS[5:]
+        state.mkdir(parents=True)
+        with patch.object(Path,"home",return_value=self.home):
+            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config).base)
+            (state/"ssh-compression").write_text("1")
+            self.assertIn("-oCompression=yes",driver.Session(ALIAS,config).base)
+            self.assertNotIn("-oCompression=yes",driver.Session("zeus-123456789012",config).base)
+            (state/"ssh-compression").write_text("0")
+            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config).base)
+
 if __name__=='__main__':unittest.main()

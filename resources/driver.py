@@ -55,6 +55,16 @@ class Session:
             fail("主机标识无效，请重新选择。")
         self.alias = alias
         self.base = [SSH, "-F", str(config)]
+        state = (
+            Path.home() / "Library/Application Support/Zeus Remote/hosts" / alias[5:]
+        )
+        compression = state / "ssh-compression"
+        if (
+            compression.is_file()
+            and not compression.is_symlink()
+            and compression.read_bytes() == b"1"
+        ):
+            self.base.append("-oCompression=yes")
         self.code = Path(
             os.environ.get(
                 "ZEUS_CODE",

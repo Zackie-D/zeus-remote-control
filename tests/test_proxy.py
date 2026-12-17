@@ -160,3 +160,83 @@ class ProxyTest(unittest.TestCase):
             self.assertIn(".internal", config["no_proxy"].split(","))
             self.assertTrue(remote.matches(config, 17897))
         self.assertEqual(rc.read_bytes(), original)
+
+    def test_minimal_linux_without_ss_skips_foreign_listener(self):
+        import socket
+
+        header = " sl local_address rem_address st\n"
+        loopback = socket.htonl(0x7F000001)
+        v4 = (
+            header
+            + f" 0: {loopback:08X}:{17897:04X} 00000000:0000 0A\n 1: 00000000:{17898:04X} 00000000:0000 01\n"
+        )
+        v6 = header + f" 0: {'0' * 32}:{17899:04X} {'0' * 32}:0000 0A\n"
+        with (
+            patch.object(
+                remote.subprocess, "check_output", side_effect=FileNotFoundError("ss")
+            ),
+            patch.object(
+                Path,
+                "read_text",
+                autospec=True,
+                side_effect=lambda p: {"/proc/net/tcp": v4, "/proc/net/tcp6": v6}[
+                    str(p)
+                ],
+            ),
+        ):
+            self.assertEqual(remote.choose_port(), 17898)
+            remote.check_listener(17897)
+            with self.assertRaises(RuntimeError):
+                remote.check_listener(17899)
+            self.assertEqual(remote.choose_port(17899), 17898)
+
+    def test_missing_ss_and_incomplete_proc_fail_closed(self):
+        with patch.object(
+            remote.subprocess, "check_output", side_effect=FileNotFoundError("ss")
+        ):
+            for data in ["", "sl local_address rem_address st\n 1: bad row\n"]:
+                with (
+                    patch.object(Path, "read_text", return_value=data),
+                    self.assertRaises(RuntimeError),
+                ):
+                    remote.choose_port()
+            with (
+                patch.object(Path, "read_text", side_effect=PermissionError()),
+                self.assertRaises(RuntimeError),
+            ):
+                remote.choose_port()
+
+    def test_bash_login_profile_and_command_shell_restore(self):
+        for name in (None, ".profile", ".bash_login", ".bash_profile"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                self.home = Path(folder)
+                expected = self.home / (name or ".profile")
+                if name:
+                    expected.write_bytes(b"export ORIGINAL=yes")
+                with remote.scoped_env(self.home, "bash", CLIENT, 17898):
+                    self.assertTrue(expected.exists())
+                    self.assertTrue(
+                        remote.matches(self.shell("bash", expected, CLIENT), 17898)
+                    )
+                    self.assertTrue(
+                        remote.matches(
+                            self.shell("bash", self.home / ".bashrc", CLIENT), 17898
+                        )
+                    )
+                self.assertFalse((self.home / ".bashrc").exists())
+                if name:
+                    self.assertEqual(expected.read_bytes(), b"export ORIGINAL=yes")
+                else:
+                    self.assertFalse(expected.exists())
+
+    def test_login_file_is_not_shadowed_and_setup_rolls_back(self):
+        (self.home / ".profile").write_text("export OLD=yes")
+        profile = self.home / ".bash_profile"
+        profile.symlink_to(self.home / ".profile")
+        with (
+            self.assertRaises(RuntimeError),
+            remote.scoped_env(self.home, "bash", CLIENT, 17897),
+        ):
+            self.fail("link followed")
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertEqual((self.home / ".profile").read_text(), "export OLD=yes")
