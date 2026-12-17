@@ -4,6 +4,8 @@ import AppKit
 // stdout is connected to OpenSSH's private pipe. Nothing is persisted.
 guard CommandLine.arguments.count == 2, let endpoint = ProcessInfo.processInfo.environment["ZEUS_ENDPOINT"]
 else { exit(1) }
+// Keep AppKit input-method diagnostics out of ssh stderr.
+if let null = FileHandle(forWritingAtPath: "/dev/null") { dup2(null.fileDescriptor, STDERR_FILENO) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let prompt = CommandLine.arguments[1]

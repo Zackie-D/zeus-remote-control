@@ -14,6 +14,11 @@ extension Zeus {
             let editor = HostEditor(desktop)
             let parsed = try editor.value()
             precondition(parsed == desktop)
+            precondition(editor.useProxy.state == .off)
+            editor.useProxy.state = .on
+            let trusted = try editor.value()
+            precondition(trusted.proxyEnabled == true && trusted.proxyPort == 7897)
+            editor.useProxy.state = .off
             editor.auth.selectedSegment = 1
             editor.update()
             precondition(!editor.key.isEnabled)
@@ -21,8 +26,12 @@ extension Zeus {
             editor.address.stringValue = "example.invalid"
             let cloud = try editor.value()
             precondition(!cloud.desktop && cloud.password && cloud.id != desktop.id)
-            let list = HostList(hosts: [desktop, cloud], selected: desktop.id)
+            precondition(cloud.proxyEnabled != true)
+            let list = HostList(hosts: [trusted, cloud], selected: desktop.id)
             try activate(list, connect: false)
+            precondition(proxyPreference)
+            precondition(menu.item(withTitle: "重新连接 Mac 代理") != nil)
+            precondition(menu.item(withTitle: "诊断 VS Code 与代理…") != nil)
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") != nil)
             precondition(menu.item(withTitle: "切换主机")?.submenu?.items.first?.state == .on)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "无屏备用桌面 · Xfce") != nil)
@@ -32,6 +41,8 @@ extension Zeus {
             precondition(syncMenu().item(withTitle: "绑定已有工程…") != nil)
             lastList = ["Demo"]
             try activate(HostList(hosts: list.hosts, selected: cloud.id), connect: false)
+            precondition(!proxyPreference)
+            precondition(menu.item(withTitle: "保持 Mac 代理通道") != nil)
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") == nil)
             precondition(menu.item(withTitle: "SSH + VS Code 打开工作区")?.isEnabled == true)
             precondition(syncMenu().item(withTitle: "Demo") == nil && lastList.isEmpty && reg != registry)

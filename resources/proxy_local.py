@@ -1,0 +1,194 @@
+"""A proxy lease follows one SSH master, not the lifetime of an editor window."""
+
+import contextlib
+import os
+from pathlib import Path
+import select
+import shlex
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SOURCE = Path(__file__).with_name("proxy_remote.py")
+
+
+def command(verb, port=0):
+    return (
+        "python3 -u -c "
+        + shlex.quote(SOURCE.read_text())
+        + " "
+        + verb
+        + " "
+        + str(port)
+    )
+
+
+def check_proxy(port):
+    if not 1 <= port <= 65535:
+        raise ValueError("代理端口须在 1 至 65535 之间。")
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=7) as conn:
+            conn.sendall(
+                b"CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n"
+            )
+            response = conn.makefile("rb").readline(1024).split()
+            if len(response) < 2 or response[1] != b"200":
+                raise RuntimeError(
+                    f"Mac 端口 {port} 未通过 HTTP CONNECT 检查。请选择 HTTP 或混合代理端口。"
+                )
+    except OSError:
+        raise RuntimeError(
+            f"无法使用 Mac 回环端口 {port}。请检查代理是否已启动。"
+        ) from None
+
+
+def copy_connection(front, port):
+    try:
+        with front, socket.create_connection(("127.0.0.1", port), timeout=8) as back:
+            front.settimeout(60)
+            back.settimeout(60)
+            sides = {front: back, back: front}
+            while sides:
+                readable = select.select(list(sides), [], [], 900)[0]
+                if not readable:
+                    return
+                for sock in readable:
+                    data = sock.recv(65536)
+                    if data:
+                        sides[sock].sendall(data)
+                    else:
+                        sides.pop(sock).shutdown(socket.SHUT_WR)
+    except OSError:
+        return
+
+
+def relay(listener, mac_port, done):
+    listener.listen(64)
+    listener.settimeout(0.5)
+    while not done.is_set():
+        try:
+            conn, _ = listener.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        threading.Thread(
+            target=copy_connection, args=(conn, mac_port), daemon=True
+        ).start()
+
+
+def mux(session, action, spec):
+    result = subprocess.run(
+        session.base + ["-O", action, "-R", spec, session.alias],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=10,
+    )
+    if result.returncode and action == "forward":
+        raise RuntimeError("SSH 拒绝反向转发，请检查远端转发权限或稍后重试。")
+    if result.returncode and action == "cancel" and session.control("check"):
+        raise RuntimeError("未能撤销 SSH 转发。Mac 代理已断开，请检查主机连接。")
+
+
+@contextlib.contextmanager
+def lease(session, mac_port, preferred=0):
+    check_proxy(mac_port)
+    # Force an authenticated multiplexed master before allocation. Never trust a
+    # listener just because its port number or an HTTP response looks right.
+    selected = session.run(command("select", preferred)).splitlines()[-1]
+    if (
+        not selected.isdigit()
+        or not 17897 <= int(selected) <= 17907
+        or not session.control("check")
+    ):
+        raise RuntimeError("没有可用的 SSH 复用连接，请先连接主机。")
+    port = int(selected)
+    done = threading.Event()
+    with socket.socket() as gate:
+        # Keep the Mac relay closed until the remote listener is verified loopback-only.
+        gate.bind(("127.0.0.1", 0))
+        spec = f"127.0.0.1:{port}:127.0.0.1:{gate.getsockname()[1]}"
+        mux(session, "forward", spec)
+        child = None
+        try:
+            child = subprocess.Popen(
+                session.base
+                + [
+                    "-T",
+                    "-oBatchMode=yes",
+                    "-oControlMaster=no",
+                    session.alias,
+                    command("serve", port),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+            if (
+                not select.select([child.stdout], [], [], 15)[0]
+                or child.stdout.readline().strip() != b"SOURCE_READY"
+            ):
+                raise RuntimeError(
+                    "未能安全配置代理。请检查远端 Bash 或 Zsh 启动文件。"
+                )
+            threading.Thread(
+                target=relay, args=(gate, mac_port, done), daemon=True
+            ).start()
+            if (
+                session.run(command("check", port), quiet=True).splitlines()[-1]
+                != "ENV_OK"
+            ):
+                raise RuntimeError("SSH 会话未继承代理。")
+            yield port, child
+        finally:
+            done.set()
+            try:
+                if child is not None:
+                    child.stdin.close()
+                    try:
+                        child.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        child.terminate()
+                        child.wait(timeout=3)
+                    finally:
+                        child.stdout.close()
+                    if child.returncode and sys.exc_info()[0] is None:
+                        raise RuntimeError("远端代理未正常退出，请检查远端启动文件。")
+            finally:
+                mux(session, "cancel", spec)
+
+
+def maintain(session):
+    port = int(os.environ["ZEUS_PROXY_PORT"])
+    state = Path(os.environ["ZEUS_STATE"]) / "proxy-port"
+    try:
+        preferred = int(state.read_text())
+    except (OSError, ValueError):
+        preferred = 0
+    with lease(session, port, preferred) as (remote, child):
+        # Remember a fallback per host so a later reconnect need not move existing editors.
+        with tempfile.NamedTemporaryFile(dir=state.parent, delete=False) as hint:
+            hint.write(str(remote).encode("ascii"))
+        os.replace(hint.name, state)
+        print(f"ZEUS_PORT={remote}", flush=True)
+        print("ZEUS_READY", flush=True)
+        check_at = time.monotonic() + 15
+        while not select.select([sys.stdin], [], [], 1)[0]:
+            if child.poll() is not None:
+                raise RuntimeError("SSH 通道已断开，请重连主机。")
+            if time.monotonic() >= check_at:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=3):
+                        pass
+                except OSError:
+                    raise RuntimeError(
+                        f"Mac 代理端口 {port} 已关闭，请恢复后重新连接。"
+                    ) from None
+                check_at = time.monotonic() + 15
+
+
+def diagnose(session, port):
+    print(session.run(command("diagnose", int(port)), timeout=45))

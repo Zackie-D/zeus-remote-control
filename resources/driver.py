@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import select
 import shlex
-import socket
 import subprocess as sp
 import sys
 import time
@@ -36,7 +35,7 @@ printf '项目目录   '; echo "$HOME/zeus"
 if command -v nvidia-smi >/dev/null; then nvidia-smi --query-gpu=name,memory.free,memory.total --format=csv,noheader; fi
 printf 'Docker   '; docker version --format '{{.Server.Version}}' 2>/dev/null || echo '未安装或无权限'
 printf '桌面   '; systemctl --user is-active zeus-remote-display.service 2>/dev/null || :
-printf '代理   '; python3 -c "import socket;socket.create_connection(('127.0.0.1',17897),2).close()" 2>/dev/null && echo '端口可达' || echo '未连接'
+printf '代理   '; if test -n "$ZEUS_PROXY_URL"; then echo "Zeus 会话已启用"; else echo "未启用"; fi
 printf 'NVIDIA 运行时   '; docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"' && echo '已注册' || echo '未注册'
 if test -x ~/miniforge3/bin/conda; then ~/miniforge3/bin/conda env list; fi
 """
@@ -232,13 +231,6 @@ class Session:
         elif action == "mujoco":
             port = 18080
             spec = "127.0.0.1:18080:127.0.0.1:18080"
-        elif action == "proxy":
-            port = int(os.environ["ZEUS_PROXY_PORT"])
-            if not 1 <= port <= 65535:
-                fail("代理端口无效")
-            with socket.create_connection(("127.0.0.1", port), timeout=2):
-                pass
-            spec = f"127.0.0.1:17897:127.0.0.1:{port}"
         else:
             fail("无效的隧道")
         # Dedicated connection, never borrow or close another process's forwarding.
@@ -248,7 +240,7 @@ class Session:
             "none",
             "-oControlMaster=no",
             "-oExitOnForwardFailure=yes",
-            "-R" if action == "proxy" else "-L",
+            "-L",
             spec,
             self.alias,
         ]
@@ -402,7 +394,19 @@ def main(action, *args):
             session.connect()
             session.deploy()
         os.execv(sys.executable, [sys.executable, str(RES / "sync/client.py"), *args])
-    elif action in ("native", "display", "mujoco", "proxy"):
+    elif action in ("proxy", "diagnose"):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "proxy_local", RES / "proxy_local.py"
+        )
+        proxy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proxy)
+        if action == "proxy":
+            proxy.maintain(session)
+        else:
+            proxy.diagnose(session, *args)
+    elif action in ("native", "display", "mujoco"):
         session.tunnel(action)
     elif action == "stop":
         session.run(REMOTE + "/bin/zeus-desktop stop")

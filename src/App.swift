@@ -16,6 +16,8 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var store = HostStore(home: FileManager.default.homeDirectoryForCurrentUser)
     var profiles = HostList()
     var paused = false
+    var afterProxyReady: (() -> Void)?
+    var afterProxyClose: (() -> Void)?
     var installing = false
     var waitingFor: URL?
     var loadFailure = false
@@ -51,6 +53,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rebuild()
             if active != nil {
                 refresh(force: true)
+                if proxyPreference { whenProxyAvailable { [weak self] in self?.refresh(force: true) } }
             } else if !loadFailure {
                 DispatchQueue.main.async { self.editHost(nil) }
             }
@@ -137,7 +140,6 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
             let web = jobs["mujoco"]
             let stream = jobs["moonlight"]
-            let proxy = jobs["proxy"]
             if active?.desktop == true {
                 if let x = jobs["native"] {
                     add(
@@ -160,10 +162,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             menu.addItem(.separator())
-            let proxyName = proxy == nil ? "保持 Mac 代理通道" : (proxy!.ready ? "保持 Mac 代理通道" : "正在连接代理…")
-            let p = add(menu, proxyName, "network", "proxy")
-            p.state = proxy == nil ? .off : (proxy!.ready ? .on : .mixed)
-            p.toolTip = "勾选时保持 SSH 转发。在 Ubuntu 终端用 proxyon 启用代理。"
+            addProxyItems()
             add(
                 menu, jobs["check"] == nil ? "主机状态" : "正在检查主机…", "gauge.with.dots.needle.50percent", "check",
                 enabled: jobs["check"] == nil)
@@ -239,7 +238,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func choose(_ name: String) {
         switch name {
         case "code": run("code")
-        case "ssh": terminal("shell")
+        case "ssh": whenProxyAvailable { [weak self] in self?.terminal("shell") }
         case "addHost": editHost(nil)
         case "editHost": editHost(active)
         case "removeHost": changeHost(nil)
@@ -274,7 +273,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "conda":
             if ask("配置 MuJoCo", "在当前主机下载 Miniforge 并创建独立的 mujoco 环境，已有环境将保留。", ["取消", "继续"]) == 1 {
-                terminal("conda")
+                whenProxyAvailable { [weak self] in self?.terminal("conda") }
             }
         case "repos-add": chooseWorkspace()
         case "repos-bind": chooseWorkspace(binding: true)
@@ -306,8 +305,8 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "mujoco":
             if jobs["mujoco"]?.ready == true { openWeb() } else { run("mujoco") }
         case "endweb": disconnect("mujoco")
-        case "proxy":
-            if jobs["proxy"] != nil { disconnect("proxy") } else { run("proxy") }
+        case "proxy": toggleProxy()
+        case "diagnose": run("diagnose", [String(jobs["proxy"]?.proxyPort ?? 0)])
         case "moonlight":
             if jobs["moonlight"] == nil {
                 run("moonlight")
@@ -351,6 +350,10 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func run(_ name: String, _ extra: [String] = [], secret: String? = nil) {
         guard let host = active, jobs[name] == nil else { return }
+        if ["code", "sync", "connect"].contains(name) && proxyPreference && !proxyOnline {
+            whenProxyAvailable { [weak self] in self?.run(name, extra, secret: secret) }
+            return
+        }
         if name != "disconnect" { paused = false }
         let work = Job(name, host: host, store: store)
         jobs[name] = work
@@ -362,13 +365,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case "mujoco":
                     self.openWeb()
                 case "display", "native": self.showPin(name)
-                case "proxy":
-                    if !preferences.bool(forKey: "proxyTip") {
-                        preferences.set(true, forKey: "proxyTip")
-                        self.message(
-                            "代理通道已连接",
-                            "在 Ubuntu 终端输入 proxyon 即可使用。需要长时间下载时，请保持 Zeus 和本机代理运行。取消勾选会释放 Zeus 的连接。")
-                    }
+                case "proxy": self.proxyStarted()
                 default: break
                 }
             },
@@ -379,6 +376,20 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.clearClipboard()
                 }
                 if name == "stop" || name == "display" { self.lastQuery = .distantPast }
+                if name == "proxy" {
+                    if !self.menuVisible { self.rebuild() }
+                    self.afterProxyReady = nil
+                    let callback = self.afterProxyClose
+                    self.afterProxyClose = nil
+                    if self.quitting {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                        return
+                    }
+                    if job.stopped {
+                        if ok { callback?() } else { self.message("代理清理未完成", String(text.suffix(360))) }
+                        return
+                    }
+                }
                 if self.quitting || job.stopped { return }
                 if name == "repos" {
                     self.workspaceResult(ok, text)
@@ -400,6 +411,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 switch name {
                 case "connect", "code": self.refresh(force: true)
                 case "check": self.showCheck(text)
+                case "diagnose": self.message("远程网络与进程环境", text)
                 case "sync":
                     self.message(
                         "VS Code 扩展已同步", "Ubuntu 的工作区扩展已匹配 Mac。可在 VS Code 中执行 Developer: Reload Window 加载更新。")
@@ -422,6 +434,11 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if ask("退出 Zeus？", "将断开本应用保持的隧道并结束本次演示。Ubuntu 上的虚拟桌面不会被主动关闭。", ["取消", "退出 Zeus"]) != 1 {
                 return .terminateCancel
             }
+        }
+        if jobs["proxy"] != nil {
+            quitting = true
+            disconnect("proxy")
+            return .terminateLater
         }
         return .terminateNow
     }

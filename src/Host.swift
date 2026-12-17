@@ -15,6 +15,7 @@ struct Host: Codable, Equatable {
     var password = false
     var key = ""
     var proxyPort = 7897
+    var proxyEnabled: Bool? = nil
     var alias: String { "zeus-" + id }
     var endpoint: String { user + "@" + (address.contains(":") ? "[\(address)]" : address) + ":\(port)" }
 

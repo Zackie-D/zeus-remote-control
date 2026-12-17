@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Install the workspace part of a VS Code profile on Linux, preserving UI-only extensions on the client."""
 
-import socket, json, pathlib, re, subprocess, sys, os
+import json, pathlib, re, subprocess, sys
 
 home = pathlib.Path.home()
 root = home / ".vscode-server"
@@ -47,14 +47,7 @@ print(
     flush=True,
 )
 if "check" not in sys.argv:
-    try:
-        with socket.create_connection(("127.0.0.1", 17897), timeout=1):
-            pass
-    except OSError:
-        pass
-    else:
-        os.environ["HTTPS_PROXY"] = os.environ["HTTP_PROXY"] = "http://127.0.0.1:17897"
-    os.environ["NO_PROXY"] = "localhost,127.0.0.1"
+    # Inherit only the authenticated SSH session environment.
     for n in range(0, len(todo), 6):
         args = tool.copy()
         for item in todo[n : n + 6]:

@@ -1,0 +1,305 @@
+"""Small Linux-side helper, sent on stdin or as a python3 -c program by the Mac."""
+
+import contextlib
+import fcntl
+import http.client
+import os
+from pathlib import Path
+import re
+import select
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+LOCAL = ("localhost", "127.0.0.1", "::1")
+
+
+def url(port):
+    return f"http://127.0.0.1:{port}"
+
+
+def listeners(port):
+    rows = subprocess.check_output(
+        ["ss", "-H", "-ltn", "sport = :" + str(port)], text=True, timeout=5
+    )
+    return [line.split()[3] for line in rows.splitlines() if line.strip()]
+
+
+def check_listener(port):
+    if listeners(port) != ["127.0.0.1:" + str(port)]:
+        raise RuntimeError(
+            "未检测到专属回环监听，请核对 SSH 转发和 GatewayPorts 设置。"
+        )
+
+
+def choose_port(preferred=0):
+    ports = list(range(17897, 17908))
+    if preferred in ports:
+        ports.remove(preferred)
+        ports.insert(0, preferred)
+    for port in ports:
+        if not listeners(port):
+            return port
+    raise RuntimeError("17897 至 17907 均被占用，未接管已有监听。")
+
+
+def rc_block(connection, port, guard):
+    # SSH_CONNECTION identifies the authenticated multiplexed connection, not just the user.
+    if not re.fullmatch(r"[a-fA-F0-9:.]+ [0-9]+ [a-fA-F0-9:.]+ [0-9]+", connection):
+        raise ValueError("不能识别 SSH 会话")
+    return f"""# >>> Zeus Remote proxy {guard.name}
+if [ "${{SSH_CONNECTION-}}" = {shlex.quote(connection)} ] && [ -f {shlex.quote(str(guard))} ] && kill -0 {os.getpid()} 2>/dev/null; then
+    if [ "${{NO_PROXY-}}" != "${{no_proxy-}}" ]; then
+        export NO_PROXY="${{NO_PROXY-}}${{no_proxy:+,$no_proxy}}"
+    fi
+    case "${{NO_PROXY-}}," in
+        localhost,127.0.0.1,::1,*) ;;
+        *) export NO_PROXY="localhost,127.0.0.1,::1${{NO_PROXY:+,$NO_PROXY}}" ;;
+    esac
+    export no_proxy="$NO_PROXY"
+    export ZEUS_PROXY_URL={url(port)}
+    export HTTP_PROXY="$ZEUS_PROXY_URL" HTTPS_PROXY="$ZEUS_PROXY_URL"
+    export http_proxy="$ZEUS_PROXY_URL" https_proxy="$ZEUS_PROXY_URL"
+fi
+# <<< Zeus Remote proxy {guard.name}
+""".encode()
+
+
+def put(path, data, expected):
+    if path.is_symlink() or (
+        path.exists()
+        and (
+            not path.is_file()
+            or path.stat().st_uid != os.getuid()
+            or path.stat().st_nlink != 1
+        )
+    ):
+        raise RuntimeError("启动文件是链接或不可安全修改，已停止。")
+    before = path.read_bytes() if path.exists() else None
+    if before != expected:
+        raise RuntimeError("启动文件同时发生变化，请重试。")
+    old_mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        file.write(data)
+        os.fchmod(file.fileno(), old_mode)
+    if path.is_symlink() or (path.read_bytes() if path.exists() else None) != before:
+        Path(file.name).unlink(missing_ok=True)
+        raise RuntimeError("启动文件同时发生变化，请重试。")
+    os.replace(file.name, path)
+
+
+@contextlib.contextmanager
+def scoped_env(home, shell, connection, port):
+    name = {"zsh": ".zshenv", "bash": ".bashrc"}.get(Path(shell).name)
+    if not name:
+        raise RuntimeError("远端代理注入支持 Bash 和 Zsh。")
+    rc = home / name
+    base = home / ".local/share/zeus-remote/proxy"
+    if not base.resolve().is_relative_to(home.resolve()):
+        raise RuntimeError("代理目录越界")
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (base / "lease.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("远端账号已有 Zeus 代理会话，未接管。")
+        guard = base / os.urandom(12).hex()
+        block = rc_block(connection, port, guard)
+        if rc.is_symlink() or (rc.exists() and not rc.is_file()):
+            raise RuntimeError("启动文件不可安全修改")
+        existed = rc.exists()
+        original = rc.read_bytes() if existed else b""
+        if b"# >>> Zeus Remote proxy " in original:
+            raise RuntimeError("发现未清理的 Zeus 代理片段，请检查启动文件。")
+        if existed:
+            backup = base / (guard.name + ".before")
+            with backup.open("xb") as file:
+                os.fchmod(file.fileno(), 0o600)
+                file.write(original)
+        # Bash commonly returns early for ssh commands. Zsh can merge the
+        # user's existing .zshenv proxy exclusions after evaluating that file.
+        append = name == ".zshenv" and bool(original)
+        if append:
+            block = b"\n" + block
+        put(
+            rc,
+            original + block if append else block + original,
+            original if existed else None,
+        )
+        try:
+            guard.touch(mode=0o600)
+            yield
+        finally:
+            guard.unlink(missing_ok=True)
+            if rc.is_file() and not rc.is_symlink():
+                current = rc.read_bytes()
+                if block in current:
+                    restored = current.replace(block, b"", 1)
+                    if not existed and not restored:
+                        rc.unlink()
+                    else:
+                        put(rc, restored, current)
+                else:
+                    print(
+                        "启动文件被编辑，已停用代理，请检查 Zeus 标记。",
+                        file=sys.stderr,
+                    )
+            if (
+                existed
+                and rc.is_file()
+                and not rc.is_symlink()
+                and rc.read_bytes() == original
+            ):
+                backup.unlink(missing_ok=True)
+
+
+def matches(env, port):
+    return all(env.get(k) == url(port) for k in KEYS) and all(
+        set(LOCAL) <= set(env.get(k, "").split(",")) for k in ("NO_PROXY", "no_proxy")
+    )
+
+
+def process_report(port):
+    groups = {"VS Code Server": [], "扩展宿主": [], "Codex": []}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            exe = os.readlink(proc / "exe")
+            if "/.vscode-server/" not in exe:
+                continue
+            if Path(exe).name == "codex":
+                kind = "Codex"
+            elif Path(exe).name.startswith("code-"):
+                kind = "VS Code Server"
+            elif Path(exe).name == "node":
+                # Classify by fixed flags. Never return command lines or environment values.
+                args = (proc / "cmdline").read_bytes().split(b"\0")
+                if b"--type=extensionHost" in args:
+                    kind = "扩展宿主"
+                elif any(a.endswith(b"/server-main.js") for a in args):
+                    kind = "VS Code Server"
+                else:
+                    continue
+            else:
+                continue
+            env = {}
+            for item in (proc / "environ").read_bytes().split(b"\0"):
+                key, _, val = item.partition(b"=")
+                if key in (
+                    b"HTTP_PROXY",
+                    b"HTTPS_PROXY",
+                    b"http_proxy",
+                    b"https_proxy",
+                    b"NO_PROXY",
+                    b"no_proxy",
+                ):
+                    env[key.decode()] = val.decode(errors="replace")
+            groups[kind].append(
+                matches(env, port)
+                if port
+                else not any(
+                    env.get(k) == url(p) for k in KEYS for p in range(17897, 17908)
+                )
+            )
+        except OSError:
+            continue
+    return groups
+
+
+def head_test(port, site, path, retry=True):
+    try:
+        if port:
+            client = http.client.HTTPSConnection("127.0.0.1", port, timeout=8)
+            client.set_tunnel(site, 443)
+        else:
+            client = http.client.HTTPSConnection(site, timeout=8)
+        try:
+            client.request(
+                "HEAD", path, headers={"User-Agent": "Zeus-Remote-Diagnostics"}
+            )
+            result = client.getresponse()
+            return f"{site}  HTTP {result.status}"
+        finally:
+            client.close()
+    except (OSError, http.client.HTTPException) as e:
+        if retry:
+            return head_test(port, site, path, retry=False) + "（已重试一次）"
+        return site + "  连接失败 · " + type(e).__name__
+
+
+def report(port):
+    if port:
+        check_listener(port)
+        if not matches(os.environ, port):
+            raise RuntimeError("当前 SSH 会话未继承托管代理，请重新连接。")
+    print("远端回环端口 " + str(port) if port else "未启用 Zeus 代理，检测直连")
+    targets = [
+        ("auth.openai.com", "/oauth/token"),
+        ("chatgpt.com", "/"),
+        ("github.com", "/"),
+    ]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for line in pool.map(lambda item: head_test(port, *item), targets):
+            print(line)
+    print("HTTP 状态仅表示网络响应，未验证账号登录。")
+    groups = process_report(port)
+    for name, values in groups.items():
+        print(
+            name
+            + "  "
+            + (
+                f"{sum(values)}/{len(values)} 进程环境符合当前模式"
+                if values
+                else "未检测到运行中的进程"
+            )
+        )
+    if any(False in v for v in groups.values()):
+        print(
+            "可能存在旧窗口或其他会话。请先保存工作并关闭该主机的远程窗口，必要时运行 Remote-SSH: Kill VS Code Server on Host…，再通过 Zeus 重新连接。"
+        )
+
+
+def serve(port):
+    check_listener(port)
+
+    def terminate(*_):
+        raise SystemExit(0)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, terminate)
+    with scoped_env(
+        Path.home(), os.environ["SHELL"], os.environ["SSH_CONNECTION"], port
+    ):
+        print("SOURCE_READY", flush=True)
+        while True:
+            if select.select([sys.stdin], [], [], 5)[0]:
+                break
+            check_listener(port)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        action = sys.argv[1]
+        if action == "select":
+            print(choose_port(int(sys.argv[2])))
+        else:
+            number = int(sys.argv[2])
+            if number and not 17897 <= number <= 17907:
+                raise ValueError("无效端口")
+            if action == "serve":
+                serve(number)
+            elif action == "check":
+                if not matches(os.environ, number):
+                    raise RuntimeError("请核对 Shell 启动文件和 SSH 连接复用。")
+                print("ENV_OK")
+            elif action == "diagnose":
+                report(number)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+        sys.exit("代理配置失败。" + str(e))

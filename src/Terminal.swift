@@ -100,7 +100,7 @@ extension Zeus {
                 + "\n\n在终端通过 apt 安装缺少的软件包，并按需从 GitHub 获取 Oh My Zsh。不会更换系统 Shell、重启主机或覆盖 .zshrc。",
             ["取消", "开始配置"]) == 1
         {
-            terminal("bootstrap")
+            whenProxyAvailable { [weak self] in self?.terminal("bootstrap") }
         }
     }
 }

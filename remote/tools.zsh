@@ -1,16 +1,21 @@
-# Proxy is opt-in for each terminal. No system proxy changes.
+# Only sessions using the selected SSH master inherit the proxy.
 proxyon() {
-    local gateway='http://127.0.0.1:17897'
+    local gateway="$ZEUS_PROXY_URL"
+    if [[ -z "$gateway" ]]; then
+        echo '请先在 Zeus Remote 上开启当前主机的代理通道，然后重新打开 SSH 终端。' >&2
+        return 1
+    fi
     if ! command curl --silent --fail --max-time 9 --proxy "$gateway" --noproxy "" --output /dev/null https://github.com/; then
         echo 'Mac 代理没有连通。请检查 Clash Verge 与 Zeus 的代理通道。' >&2
         return 1
     fi
     export http_proxy="$gateway" https_proxy="$gateway" HTTP_PROXY="$gateway" HTTPS_PROXY="$gateway"
-    export no_proxy='localhost,127.0.0.1,::1,.local' NO_PROXY='localhost,127.0.0.1,::1,.local'
+    export NO_PROXY="${NO_PROXY:-${no_proxy:-localhost,127.0.0.1,::1}}"
+    export no_proxy="$NO_PROXY"
     echo '已开启当前终端的 Mac 代理。'
 }
 proxyoff() {
-    unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY no_proxy NO_PROXY
+    unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY
     echo '已关闭当前终端的 Mac 代理。'
 }
 rosjazzy() {

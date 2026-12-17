@@ -106,6 +106,7 @@ final class Job {
     let output = Pipe()
     var stopped = false
     var ready = false
+    var proxyPort: Int?
     var closed = false
     let key: String
     init(_ key: String, host: Host, store: HostStore) {
@@ -161,8 +162,12 @@ final class Job {
                 lines.append(block)
                 if !gotReady && lines.range(of: Data("ZEUS_READY\n".utf8)) != nil {
                     gotReady = true
+                    let proxyLine = String(decoding: lines, as: UTF8.self).split(separator: "\n").first(
+                        where: { $0.hasPrefix("ZEUS_PORT=") })
+                    let allocated = proxyLine.flatMap { Int($0.dropFirst(10)) }
                     DispatchQueue.main.async { [self] in
                         guard !stopped else { return }
+                        proxyPort = allocated
                         ready = true
                         onReady()
                     }

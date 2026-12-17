@@ -12,6 +12,7 @@ final class HostEditor: NSView {
     let key = NSTextField()
     let picker = NSButton(title: "选择…", target: nil, action: nil)
     let proxy = NSTextField()
+    let useProxy = NSButton(checkboxWithTitle: "自动供 VS Code 和 Codex 使用", target: nil, action: nil)
     let hint = NSTextField(wrappingLabelWithString: "")
     let original: Host
 
@@ -52,11 +53,11 @@ final class HostEditor: NSView {
         picker.action = #selector(selectKey)
         addSubview(picker)
         field("Mac 代理", proxy, y: 60, width: 87)
-        let proxyNote = NSTextField(labelWithString: "本机端口，仅在开启代理通道时使用")
-        proxyNote.font = .systemFont(ofSize: 12)
-        proxyNote.textColor = .secondaryLabelColor
-        proxyNote.frame = NSRect(x: 184, y: 62, width: 233, height: 20)
-        addSubview(proxyNote)
+        useProxy.frame = NSRect(x: 184, y: 59, width: 232, height: 24)
+        useProxy.font = .systemFont(ofSize: 12)
+        useProxy.toolTip = "只对可信主机启用，远端本机的其他进程也可能使用该通道。"
+        useProxy.state = host.proxyEnabled == true ? .on : .off
+        addSubview(useProxy)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         hint.frame = NSRect(x: 0, y: 2, width: 414, height: 46)
@@ -104,6 +105,7 @@ final class HostEditor: NSView {
         }
         h.port = Int(trim(port)) ?? 0
         h.proxyPort = Int(trim(proxy)) ?? 0
+        h.proxyEnabled = useProxy.state == .on ? true : (original.proxyEnabled == nil ? nil : false)
         try h.validate()
         if !h.sameDestination(as: original) { h.id = Host().id }
         return h
@@ -112,7 +114,9 @@ final class HostEditor: NSView {
 
 extension Zeus {
     var active: Host? { profiles.active }
-    var busy: Bool { installing || jobs.keys.contains(where: { !["overview", "disconnect"].contains($0) }) }
+    var busy: Bool {
+        installing || jobs.keys.contains(where: { !["overview", "disconnect", "proxy"].contains($0) })
+    }
 
     func hostMenu() -> NSMenu {
         let menu = NSMenu(title: "主机")
@@ -143,6 +147,16 @@ extension Zeus {
             guard response == 0 || response == 1 else { return }
             do {
                 let h = try form.value()
+                if h.proxyEnabled == true
+                    && (old?.proxyEnabled != true || old?.id != h.id || old?.proxyPort != h.proxyPort)
+                {
+                    guard
+                        ask(
+                            "允许远端使用 Mac 代理？",
+                            "只在可信主机上启用。\(h.endpoint) 上的其他本机进程也可能使用此通道。将为当前 SSH 会话临时配置代理，断开时清理。", ["取消", "允许"])
+                            == 1
+                    else { continue }
+                }
                 var list = profiles
                 if list.hosts.contains(where: { $0.name == h.name && $0.id != old?.id }) {
                     throw SetupError("显示名称已使用，请换一个名称。")
@@ -163,7 +177,7 @@ extension Zeus {
     }
 
     func canChange() -> Bool {
-        guard !busy && jobs["disconnect"] == nil else {
+        guard !busy && jobs["disconnect"] == nil && (jobs["proxy"] == nil || proxyOnline) else {
             message("当前主机仍有任务", "请先从菜单断开桌面、演示和代理，或等待配置及同步完成。")
             return false
         }
@@ -171,8 +185,20 @@ extension Zeus {
     }
 
     func activate(_ list: HostList, connect: Bool) throws {
+        if jobs["proxy"] != nil {
+            afterProxyStopped { [weak self] in
+                do { try self?.activate(list, connect: connect) } catch {
+                    self?.message("主机变更未保存", error.localizedDescription)
+                }
+            }
+            return
+        }
         let old = active
-        if let old { releaseMaster(old) }
+        if let old,
+            old.id != list.active?.id || old.password != list.active?.password || old.key != list.active?.key
+        {
+            releaseMaster(old)
+        }
         try store.save(list)
         profiles = list
         snapshot = nil
@@ -231,15 +257,17 @@ extension Zeus {
             message("请先结束正在运行的操作", "串流可按 Control + Option + Shift + Q 退出，配置与同步请等待完成。")
             return
         }
-        if busy && ask("断开当前主机？", "本次共享、代理和演示将结束。VS Code、iTerm2 及远程桌面进程由你单独关闭。", ["取消", "断开"]) != 1 {
+        if (busy || jobs["proxy"] != nil)
+            && ask("断开当前主机？", "本次共享、代理和演示将结束。VS Code、iTerm2 及远程桌面进程由你单独关闭。", ["取消", "断开"]) != 1
+        {
             return
         }
         paused = true
-        for k in ["native", "display", "proxy", "mujoco"] { disconnect(k) }
+        for k in ["native", "display", "mujoco"] { disconnect(k) }
         jobs.removeValue(forKey: "overview")?.disconnect()
         snapshot = nil
         header.refresh(nil, pending: false)
         header.details.stringValue = active?.endpoint ?? "请选择主机"
-        run("disconnect")
+        afterProxyStopped { [weak self] in self?.run("disconnect") }
     }
 }
