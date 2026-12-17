@@ -11,11 +11,12 @@ h2{margin-top:36px;font-size:22px}h3{font-size:16px;color:var(--brand)}section{b
 code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}ol{margin:0;padding-left:22px}section>:last-child{margin-bottom:0}
 @media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:24px}}
 </style>
-<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.1.0</p></div></header>
+<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.2.0</p></div></header>
 <h2>第一次连接</h2>
-<section><ol><li>点顶栏闪电，选择<strong>添加主机</strong>。填远端 IP 或域名、SSH 端口和用户名。远端须已开启 SSH。</li>
+<section><ol><li>点顶栏闪电，选择<strong>添加主机</strong>。在 <strong>SSH Host</strong> 填写名称，例如 <code>lab-gpu</code>。再填远端 IP 或域名、SSH 端口和用户名。远端须已开启 SSH。</li>
 <li>选择<strong>密码</strong>或<strong>SSH 密钥</strong>。密码在 SSH 提示时输入。使用密钥时，远端需已登记公钥，Mac 选择对应私钥，或留空使用默认密钥和代理。首次连接请向管理员核对主机指纹。</li>
 <li>点<strong>保存并连接</strong>。通过「切换主机」添加、编辑、移除或切换目标。需要登录自启时，在「工具与设置」中开启。</li></ol></section>
+<section><h3>共用一个 SSH Host</h3><p>配置直接写入 <code>~/.ssh/config</code>。终端运行 <code>ssh lab-gpu</code>，VS Code 选择同名主机。名称以英文字母或数字开头，可包含点、短横线和下划线，最多 63 位。请在标记区块外编辑个人规则。</p><p>升级或改名后，通过顶栏重新打开工程。只改 Host 会保留工程绑定、同步历史和代理设置。旧版主机名称无效或重复时会自动调整，可在「切换主机 → 编辑当前主机」修改。</p></section>
 <h2>选择工作方式</h2>
 <div class="grid"><section><h3>Ubuntu 桌面</h3><p>选择<strong>一键配置 Ubuntu 并访问桌面</strong>，在终端完成 sudo 验证。应用会安装基础开发组件并打开 VS Code。GNOME 需已登录 X11 且有活动显示输出，按提示复制临时口令到 Mac 屏幕共享。</p></section>
 <section><h3>云端 Linux</h3><p>选择<strong>SSH + VS Code 打开工作区</strong>，自动检查并安装 Remote - SSH，打开 <code>~/zeus</code>。也可以输入远程绝对路径。仅连接时无需管理员权限。基础环境安装仅支持 Ubuntu。</p></section></div>
@@ -35,4 +36,4 @@ code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}o
 <p>在 Mac 的 <code>~/zeus</code> 下放置工程。首次选「添加 Mac 工程」，两端都有同名目录时选「绑定已有工程」。列表按主机隔离。每次预览并确认，只同步一个工程。</p>
 <p>Mac 拉取新提交后选 <strong>Mac → Ubuntu</strong>。Ubuntu 提交后选 <strong>Ubuntu → Mac</strong>，在 Mac 查看 <code>git status -sb</code> 和 <code>git log -3</code> 再手动推送。双向冲突保留双方，分叉时停止。</p>
 <p><strong>请确认目标可信。</strong> 同步覆盖隐藏文件、忽略文件和 Git 元数据，可能包含 .env、密钥和本地数据。目标 Git 的生效配置及钩子保留。普通文件覆盖前留存备份，快照和日志详见仓库说明。</p></section>
-<h2>遇到问题</h2><section><p>选择「切换主机 → 复制 SSH 别名」，在终端执行 <code>ssh 别名</code>。主机密钥变更时先核实身份。进入「工具与设置 → 打开配置目录」查看主机与备份。请勿上传该目录。</p><a href="https://github.com/Zackie-D/zeus-remote-control">项目仓库与安装说明 ↗</a></section></main></html>
+<h2>遇到问题</h2><section><p>选择「切换主机 → 复制 SSH Host」，在终端执行 <code>ssh 你的Host</code>。主机密钥变更时先核实身份。进入「工具与设置 → 打开配置目录」查看主机与备份。请勿上传该目录。</p><a href="https://github.com/Zackie-D/zeus-remote-control">项目仓库与安装说明 ↗</a></section></main></html>

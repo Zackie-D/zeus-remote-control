@@ -13,17 +13,22 @@ sys.path.insert(0, str(ROOT/"resources"))
 import driver
 from install_remote import install
 
-ALIAS="zeus-abcdef012345"
+ALIAS="Lab-PC"
+HOST_ID="abcdef012345"
 class DriverTest(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home=Path(self.tmp.name)
-        self.session=driver.Session(ALIAS,self.home/"config")
+        self.session=driver.Session(ALIAS,self.home/"config",HOST_ID)
 
     def test_invalid_host_rejected(self):
         for value in ("-oProxyCommand=bad","user@host","zeus-123\n","", "zeus-../escape"):
-            with self.assertRaises(RuntimeError):driver.Session(value,"config")
+            with self.assertRaises(RuntimeError):driver.Session(value,"config",HOST_ID)
+
+        for value in ("", "../escape", HOST_ID+"a", "Lab-PC"):
+            with self.assertRaises(RuntimeError):driver.Session(ALIAS,"config",value)
+        self.assertEqual(self.session.state,driver.Session("Renamed","config",HOST_ID).state)
 
     def test_remote_ssh_bootstrap_and_code_argv(self):
         cli=self.home/"Mock VS Code"
@@ -103,15 +108,15 @@ if "--list-extensions" in sys.argv and (root/"ext").exists(): print((root/"ext")
 
 
     def test_compression_only_for_selected_host_with_saved_flag(self):
-        config=self.home/".ssh/zeus-remote.conf"
-        state=self.home/"Library/Application Support/Zeus Remote/hosts"/ALIAS[5:]
+        config=self.home/".ssh/config"
+        state=self.home/"Library/Application Support/Zeus Remote/hosts"/HOST_ID
         state.mkdir(parents=True)
         with patch.object(Path,"home",return_value=self.home):
-            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config).base)
+            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config,HOST_ID).base)
             (state/"ssh-compression").write_text("1")
-            self.assertIn("-oCompression=yes",driver.Session(ALIAS,config).base)
-            self.assertNotIn("-oCompression=yes",driver.Session("zeus-123456789012",config).base)
+            self.assertIn("-oCompression=yes",driver.Session(ALIAS,config,HOST_ID).base)
+            self.assertNotIn("-oCompression=yes",driver.Session("different",config,"123456789012").base)
             (state/"ssh-compression").write_text("0")
-            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config).base)
+            self.assertNotIn("-oCompression=yes",driver.Session(ALIAS,config,HOST_ID).base)
 
 if __name__=='__main__':unittest.main()

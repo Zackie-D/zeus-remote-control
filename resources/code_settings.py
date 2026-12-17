@@ -136,12 +136,15 @@ def get(path, alias):
     return parse(source(read_file(path)))[1].get(KEY, {}).get(alias)
 
 
-def change(path, alias, expected, target, state):
+def change(path, alias, expected, target, state, *, move_to=None):
     with (state.parent / "settings.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = read_file(path)
         original = source(before)
         result = patched(original, alias, expected, target)
+        if move_to is not None:
+            # Move the owned entry in one write. Never replace another host's setting.
+            result = patched(result, move_to, None, expected)
         if result == original:
             return
         if before:

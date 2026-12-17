@@ -138,6 +138,32 @@ class AdaptiveTest(unittest.TestCase):
         self.assertEqual(settings.get(self.cfg, OTHER), "/elsewhere")
         json.loads(self.cfg.read_text())
 
+    def test_host_rename_keeps_cache_identity_and_custom_paths(self):
+        from types import SimpleNamespace
+
+        session = SimpleNamespace(alias="Dev-GPU", state=self.state)
+        settings.change(self.cfg, ALIAS, None, TARGET, self.state)
+        local.save(self.state, dict(owned=TARGET))
+        data = dict(instance="a" * 20, uid=123, cache=TARGET, reason="cache")
+        with (
+            patch.object(local, "query", return_value=data) as q,
+            patch.object(local, "measure", return_value=(10, 800)),
+        ):
+            for old, new in [(ALIAS, "Dev-GPU"), ("Dev-GPU", "GPU2")]:
+                session.alias = new
+                self.assertEqual(local.update(session, settings=self.cfg), TARGET)
+                self.assertEqual(q.call_args.args[1]["alias"], ALIAS)
+                self.assertIsNone(settings.get(self.cfg, old))
+                self.assertEqual(settings.get(self.cfg, new), TARGET)
+                self.assertEqual(local.read(self.state)["ssh_host"], new)
+            settings.change(self.cfg, "Mine", None, "/custom", self.state)
+            session.alias = "Mine"
+            data.update(cache=None, reason="custom")
+            local.update(session, settings=self.cfg)
+            self.assertIsNone(settings.get(self.cfg, "GPU2"))
+            self.assertEqual(settings.get(self.cfg, "Mine"), "/custom")
+            self.assertTrue(q.call_args.args[1]["custom"])
+
     def test_first_run_repeat_instance_replacement_and_disable(self):
         from types import SimpleNamespace
 

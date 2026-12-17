@@ -81,12 +81,12 @@ def recommend(ms, kib):
     return kib is not None and (kib < 768 or (ms >= 80 and kib < 4096))
 
 
-def valid_path(alias, path):
+def valid_path(owner, path):
     return bool(
         isinstance(path, str)
         and re.fullmatch(
             r"/(?:var/cache|var/tmp|tmp|local|scratch|mnt/local)/zeus-[0-9]{1,10}-"
-            + re.escape(alias[5:]),
+            + re.escape(owner[5:]),
             path,
         )
     )
@@ -206,13 +206,16 @@ def update(session, action="auto", settings=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         disabled = state / "adapt-disabled"
         alias = session.alias
+        # Existing Linux cache markers belong to the immutable profile, even after a rename.
+        owner = "zeus-" + state.name
         prior = read(state)
+        old_alias = prior.get("ssh_host", owner)
         owned = prior.get("owned")
-        if owned and not (valid_path(alias, owned) or owned == LEGACY):
+        if owned and not (valid_path(owner, owned) or owned == LEGACY):
             raise ValueError("缓存记录无效")
         if action == "off":
-            if owned and code_settings.get(settings, alias) == owned:
-                code_settings.change(settings, alias, owned, None, state)
+            if owned and code_settings.get(settings, old_alias) == owned:
+                code_settings.change(settings, old_alias, owned, None, state)
             write(disabled, b"1")
             save(state, {})
             return None
@@ -222,6 +225,20 @@ def update(session, action="auto", settings=None):
             return None
         try:
             actual = code_settings.get(settings, alias)
+            if owned and old_alias != alias:
+                if code_settings.get(settings, old_alias) == owned:
+                    destination = alias if actual is None else None
+                    code_settings.change(settings, old_alias, owned, None, state, move_to=destination)
+                    if destination:
+                        actual = owned
+                    else:
+                        owned = None
+                else:
+                    owned = None
+                prior["ssh_host"] = alias
+                if not owned:
+                    prior.pop("owned", None)
+                save(state, prior)
         except (ValueError, OSError, RecursionError):
             prior["notice"] = "无法安全编辑 VS Code 设置，已保留原文件。"
             save(state, prior)
@@ -235,7 +252,7 @@ def update(session, action="auto", settings=None):
             and not prior.get("notice")
         )
         req = dict(
-            alias=alias,
+            alias=owner,
             previous=None if custom else owned,
             instance=prior.get("instance") if quick else None,
             custom=custom,
@@ -244,7 +261,7 @@ def update(session, action="auto", settings=None):
             response = query(session, req)
             selected = response.get("cache")
             if selected and not (
-                valid_path(alias, selected) or (owned == selected == LEGACY)
+                valid_path(owner, selected) or (owned == selected == LEGACY)
             ):
                 raise ValueError("主机建议路径无效")
             if custom and selected:
@@ -300,6 +317,7 @@ def update(session, action="auto", settings=None):
         else:
             ms, kib = measure(session)
         result.update(
+            ssh_host=alias,
             time=prior["time"] if reuse else int(time.time()),
             ms=ms,
             kib=kib,

@@ -10,7 +10,7 @@ extension Zeus {
             rebuild()
             precondition(menu.item(withTitle: "添加主机…")?.isEnabled == true)
             precondition(menu.item(withTitle: "工程同步") == nil)
-            let desktop = Host(name: "测试工作站", address: "192.0.2.12", port: 2222, user: "dev")
+            let desktop = Host(name: "test-workstation", address: "192.0.2.12", port: 2222, user: "dev")
             let editor = HostEditor(desktop)
             let parsed = try editor.value()
             precondition(parsed == desktop)
@@ -24,11 +24,18 @@ extension Zeus {
             precondition(!editor.key.isEnabled)
             editor.kind.selectedSegment = 1
             editor.address.stringValue = "example.invalid"
+            editor.name.stringValue = ""
+            precondition((try? editor.value()) == nil)
+            editor.name.stringValue = "Lab-GPU"
             let cloud = try editor.value()
             precondition(!cloud.desktop && cloud.password && cloud.id != desktop.id)
             precondition(cloud.proxyEnabled != true)
             let list = HostList(hosts: [trusted, cloud], selected: desktop.id)
             try activate(list, connect: false)
+            let launch = Job("overview", host: trusted, store: store).process.environment
+            precondition(launch?["ZEUS_HOST"] == trusted.name)
+            precondition(launch?["ZEUS_HOST_ID"] == trusted.id)
+            precondition(launch?["ZEUS_SSH_CONFIG"] == store.config.path)
             precondition(proxyPreference)
             precondition(!compressionEnabled)
             precondition(autoEnabled && compressionMode == "auto")

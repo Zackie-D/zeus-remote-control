@@ -117,7 +117,8 @@ final class Job {
         self.key = key
         var env = ProcessInfo.processInfo.environment
         env["ZEUS_HOST"] = host.alias
-        env["ZEUS_SSH_CONFIG"] = store.managed.path
+        env["ZEUS_HOST_ID"] = host.id
+        env["ZEUS_SSH_CONFIG"] = store.config.path
         env["ZEUS_ENDPOINT"] = host.endpoint
         env["ZEUS_STATE"] = store.state(host).path
         env["ZEUS_PROXY_PORT"] = String(host.proxyPort)

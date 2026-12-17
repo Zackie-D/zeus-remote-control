@@ -54,13 +54,15 @@ def ready():
 
 
 class Session:
-    def __init__(self, alias, config):
-        if not re.fullmatch(r"zeus-[a-f0-9]{12}", alias):
+    def __init__(self, alias, config, host_id):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", alias):
+            fail("SSH Host 无效，请重新选择。")
+        if not re.fullmatch(r"[a-f0-9]{12}", host_id):
             fail("主机标识无效，请重新选择。")
         self.alias = alias
         self.base = [SSH, "-F", str(config)]
         self.state = (
-            Path.home() / "Library/Application Support/Zeus Remote/hosts" / alias[5:]
+            Path.home() / "Library/Application Support/Zeus Remote/hosts" / host_id
         )
         if adapt.compression(self.state):
             self.base.append("-oCompression=yes")
@@ -390,7 +392,9 @@ class Session:
 
 
 def main(action, *args):
-    session = Session(os.environ["ZEUS_HOST"], os.environ["ZEUS_SSH_CONFIG"])
+    session = Session(
+        os.environ["ZEUS_HOST"], os.environ["ZEUS_SSH_CONFIG"], os.environ["ZEUS_HOST_ID"]
+    )
     if action == "overview":
         print(
             session.run("python3 -c " + shlex.quote(OVERVIEW), quiet=True, timeout=15)

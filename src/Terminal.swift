@@ -26,7 +26,7 @@ extension Zeus {
             let script = """
                 #!/bin/zsh -f
                 umask 077
-                export ZEUS_HOST=\(q(host.alias)) ZEUS_SSH_CONFIG=\(q(store.managed.path))
+                export ZEUS_HOST=\(q(host.alias)) ZEUS_HOST_ID=\(q(host.id)) ZEUS_SSH_CONFIG=\(q(store.config.path))
                 export ZEUS_CODE=\(q(codePath))
                 export PYTHONDONTWRITEBYTECODE=1
                 cd "$HOME"

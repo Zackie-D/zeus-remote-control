@@ -84,7 +84,7 @@ def run():
             SSH_ASKPASS=str(ask),
             SSH_ASKPASS_REQUIRE="force",
         )
-        alias = "zeus-111111111111"
+        alias = "loopback-test"
         conf = root / "config"
         conf.write_text(f"""Host {alias}
  HostName 127.0.0.1
@@ -98,7 +98,7 @@ def run():
  ControlPersist 15m
  ControlPath {root}/ctrl
 """)
-        session = driver.Session(alias, conf)
+        session = driver.Session(alias, conf, "111111111111")
         try:
             assert session.connect() == "/home/sample/zeus"
             assert session.control("check")

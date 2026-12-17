@@ -34,8 +34,10 @@ final class HostEditor: NSView {
         auth.target = self
         auth.action = #selector(update)
         field("主机类型", kind, y: 270)
-        field("显示名称", name, y: 234)
-        name.placeholderString = "例如  机器人工作站"
+        field("SSH Host", name, y: 234)
+        name.placeholderString = "例如 lab-gpu，终端使用 ssh lab-gpu"
+        name.setAccessibilityLabel("SSH Host")
+        name.toolTip = "以英文字母或数字开头，可包含点、短横线和下划线，最多 63 位。"
         field("IP 或域名", address, y: 200, width: 241)
         address.placeholderString = "IP 或域名"
         port.frame = NSRect(x: 338, y: 200, width: 72, height: 24)
@@ -96,7 +98,7 @@ final class HostEditor: NSView {
         var h = original
         h.address = trim(address)
         h.user = trim(user)
-        h.name = trim(name).isEmpty ? h.address : trim(name)
+        h.name = trim(name)
         h.desktop = kind.selectedSegment == 0
         h.password = auth.selectedSegment == 1
         h.key = h.password ? "" : (trim(key) as NSString).expandingTildeInPath
@@ -131,7 +133,7 @@ extension Zeus {
         add(menu, "添加主机…", "plus", "addHost")
         if active != nil {
             add(menu, "编辑当前主机…", "slider.horizontal.3", "editHost")
-            add(menu, "复制 SSH 别名", "doc.on.doc", "copyAlias")
+            add(menu, "复制 SSH Host", "doc.on.doc", "copyAlias")
             add(menu, "移除当前主机…", "minus.circle", "removeHost")
         }
         return menu
@@ -142,7 +144,7 @@ extension Zeus {
         let form = HostEditor(old ?? Host())
         while true {
             let response = ask(
-                old == nil ? "添加远程主机" : "主机设置", "保存时将独立的 Zeus 主机列表引入 ~/.ssh/config。已有配置会保留。",
+                old == nil ? "添加远程主机" : "主机设置", "Host 直接写入 ~/.ssh/config。终端和 VS Code 使用同一个名称。",
                 ["保存并连接", "仅保存", "取消"], view: form)
             guard response == 0 || response == 1 else { return }
             do {
@@ -158,8 +160,10 @@ extension Zeus {
                     else { continue }
                 }
                 var list = profiles
-                if list.hosts.contains(where: { $0.name == h.name && $0.id != old?.id }) {
-                    throw SetupError("显示名称已使用，请换一个名称。")
+                if list.hosts.contains(where: {
+                    $0.name.lowercased() == h.name.lowercased() && $0.id != old?.id
+                }) {
+                    throw SetupError("SSH Host 已使用，请换一个名称。")
                 }
                 if let old, let i = list.hosts.firstIndex(of: old) {
                     if old.id != h.id && ask("目标地址已变化", "将建立新的主机标识，原主机的同步基线和备份会单独保留。", ["取消", "继续"]) != 1 {
@@ -186,6 +190,8 @@ extension Zeus {
 
     func activate(_ list: HostList, connect: Bool) throws {
         if jobs["proxy"] != nil {
+            // Name conflicts must not terminate the working connection.
+            try store.save(list, validateOnly: true)
             afterProxyStopped { [weak self] in
                 do { try self?.activate(list, connect: connect) } catch {
                     self?.message("主机变更未保存", error.localizedDescription)
@@ -194,12 +200,12 @@ extension Zeus {
             return
         }
         let old = active
+        try store.save(list)
         if let old,
             old.id != list.active?.id || old.password != list.active?.password || old.key != list.active?.key
         {
             releaseMaster(old)
         }
-        try store.save(list)
         if let old, !list.hosts.contains(where: { $0.id == old.id }),
             FileManager.default.fileExists(
                 atPath: store.state(old).appendingPathComponent("adaptation.json").path)

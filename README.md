@@ -8,23 +8,23 @@
 
 适用于 macOS 14 及以上，支持 Apple Silicon 和 Intel。需要 Apple Command Line Tools 自带的 Git 和 Python 3.9+。先装好 [VS Code](https://code.visualstudio.com/) 和 [iTerm2](https://iterm2.com/)。没有 iTerm2 时会使用系统终端。桌面、容器和仿真组件按需安装。
 
-**从仓库安装**　下载 [v1.1.0 源码](https://github.com/Zackie-D/zeus-remote-control/archive/refs/tags/v1.1.0.zip) 并解压，双击 `Install.command`。也可以在已获仓库访问权限的 Mac 上执行以下命令。
+**从仓库安装**　下载 [v1.2.0 源码](https://github.com/Zackie-D/zeus-remote-control/archive/refs/tags/v1.2.0.zip) 并解压，双击 `Install.command`。也可以在已获仓库访问权限的 Mac 上执行以下命令。
 
 ```bash
-git clone --branch v1.1.0 https://github.com/Zackie-D/zeus-remote-control.git
+git clone --branch v1.2.0 https://github.com/Zackie-D/zeus-remote-control.git
 cd zeus-remote-control
 bash Install.command
 ```
 
 首次缺少编译工具时，先完成 `xcode-select --install`，然后重跑安装。安装器只编译当前 Mac 的架构，验证签名并安装到 `~/Applications/Zeus Remote.app`。如已使用 GitHub SSH，也可改用 `git@github.com:Zackie-D/zeus-remote-control.git`。
 
-**使用通用安装包**　如果拿到 `Zeus-Remote-1.1.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.1.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
+**使用通用安装包**　如果拿到 `Zeus-Remote-1.2.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.2.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
 
 ## 首次连接
 
-1. 打开 **Zeus Remote**，点顶栏闪电 → **添加主机**。选择「Ubuntu 桌面」或「Linux 服务器」，填主机名或 IP、SSH 端口、远端用户名。
+1. 打开 **Zeus Remote**，点顶栏闪电 → **添加主机**。选择「Ubuntu 桌面」或「Linux 服务器」，在 **SSH Host** 填写连接名称（例如 `lab-gpu`），再填 IP 或域名、SSH 端口和远端用户名。
 2. 选 **SSH 密钥** 或 **密码**。密钥模式下，远端需提前登记公钥，Mac 选择配对的私钥，或留空使用默认密钥和 SSH Agent。密码模式由 OpenSSH 在连接时询问。首次登录请核对主机指纹。
-3. 选择 **保存并连接**。工具创建专属 SSH 别名和远端 `~/zeus`，不保存密码。无需连接时可选择「仅保存」。
+3. 选择 **保存并连接**。工具把 `Host lab-gpu` 直接写进 Mac 的 `~/.ssh/config`，登录后创建远端 `~/zeus`。iTerm2 中输入 `ssh lab-gpu`，VS Code 也使用 `lab-gpu`。密码不会保存。无需连接时可选择「仅保存」。
 4. 按需求执行下表操作。每台主机的工作区列表、工程映射和同步记录独立保存。
 
 | 想做什么 | 顶栏入口 | 需要什么 |
@@ -36,6 +36,12 @@ bash Install.command
 | 只配置 Ubuntu 服务器 | 配置 Ubuntu 开发环境 | 使用服务器类型，跳过图形组件 |
 | 带回开发机上的提交 | 工程同步 → 工程 → Ubuntu → Mac | 先预览并确认，Git 推送由自己完成 |
 | 切换或关闭 | 断开当前连接、切换主机、退出 Zeus | 先结束串流、同步和配置，外部编辑器和终端独立保留 |
+
+### 修改 Host 与升级
+
+在「切换主机 → 编辑当前主机」修改 **SSH Host**。名称以英文字母或数字开头，可以包含点、短横线和下划线，最长 63 位。避免与手写 Host 重名。Zeus 只维护主配置顶部的标记区块，写入前会备份原文件。请在区块外编辑个人规则。
+
+从旧版升级时，Zeus 会核对旧片段，迁移主机并移除自身的 Include 引用。原有工程绑定与同步历史按主机 ID 保留。已打开的窗口仍显示旧名称，下次从顶栏重新打开工程即可。详见[升级与回退](docs/使用与迁移.md#旧版迁移)。
 
 ## 自动适配开发机
 
