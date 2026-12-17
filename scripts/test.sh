@@ -8,4 +8,11 @@ for f in remote/tools.zsh remote/zsh/.zshrc; do zsh -n "$f"; done
 swiftc -swift-version 5 src/Host.swift tests/Profiles.swift -o build/profiles-test
 build/profiles-test
 bash scripts/build.sh test
-"build/test/Zeus Remote.app/Contents/MacOS/Zeus"
+/usr/bin/python3 - <<'PY'
+import os, subprocess, time
+for force in ("0", "1"):
+    start = time.monotonic()
+    subprocess.run(["build/test/Zeus Remote.app/Contents/MacOS/Zeus"],
+                   env=dict(os.environ, ZEUS_FORCE_TEST=force), check=True, timeout=10)
+    print("PASS", "forced" if int(force) else "normal", "AppKit quit in", round(time.monotonic() - start, 2), "s", flush=True)
+PY

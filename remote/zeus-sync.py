@@ -1,13 +1,14 @@
 #!/usr/bin/python3
 """Install the workspace part of a VS Code profile on Linux, preserving UI-only extensions on the client."""
 
-import json, pathlib, re, subprocess, sys
+import json, os, pathlib, re, subprocess, sys
 
 home = pathlib.Path.home()
 root = home / ".vscode-server"
+runtime = pathlib.Path(os.environ.get("ZEUS_CODE_ROOT", str(root)))
 servers = [
     p
-    for p in (root / "cli/servers").glob("Stable-*/server/bin/code-server")
+    for p in (runtime / "cli/servers").glob("Stable-*/server/bin/code-server")
     if p.is_file()
 ]
 if not servers:

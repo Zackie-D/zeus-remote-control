@@ -114,21 +114,6 @@ final class HostEditor: NSView {
 
 extension Zeus {
     var active: Host? { profiles.active }
-    var compressionFlag: URL? { active.map { store.state($0).appendingPathComponent("ssh-compression") } }
-    var compressionEnabled: Bool {
-        guard let file = compressionFlag else { return false }
-        return (try? Data(contentsOf: file)) == Data("1".utf8)
-    }
-    func toggleCompression() {
-        guard let file = compressionFlag else { return }
-        let enable = !compressionEnabled
-        do {
-            try store.write(Data((enable ? "1" : "0").utf8), file)
-            message(enable ? "已启用 SSH 传输压缩" : "已停用 SSH 传输压缩", "只影响当前主机的新 SSH 连接。请在工作保存后断开当前连接，再从 Zeus 打开工作区。")
-        } catch {
-            message("压缩设置未保存", error.localizedDescription)
-        }
-    }
     var busy: Bool {
         installing || jobs.keys.contains(where: { !["overview", "disconnect", "proxy"].contains($0) })
     }
@@ -215,6 +200,15 @@ extension Zeus {
             releaseMaster(old)
         }
         try store.save(list)
+        if let old, !list.hosts.contains(where: { $0.id == old.id }),
+            FileManager.default.fileExists(
+                atPath: store.state(old).appendingPathComponent("adaptation.json").path)
+        {
+            let cleanup = Job("detachCache", host: old, store: store)
+            cleanup.start(onReady: {}) { [weak self] ok, _ in
+                if !ok { self?.message("请检查旧主机的安装路径", "VS Code 设置无法安全编辑，已保留。") }
+            }
+        }
         profiles = list
         snapshot = nil
         lastList = []
@@ -267,7 +261,8 @@ extension Zeus {
 
     func stopSession() {
         if installing
-            || ["code", "sync", "repos", "moonlight", "connect", "check"].contains(where: { jobs[$0] != nil })
+            || ["code", "sync", "repos", "moonlight", "connect", "check", "autoForce", "autoOff"].contains(
+                where: { jobs[$0] != nil })
         {
             message("请先结束正在运行的操作", "串流可按 Control + Option + Shift + Q 退出，配置与同步请等待完成。")
             return

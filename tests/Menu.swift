@@ -31,7 +31,12 @@ extension Zeus {
             try activate(list, connect: false)
             precondition(proxyPreference)
             precondition(!compressionEnabled)
-            try store.write(Data("1".utf8), compressionFlag!)
+            precondition(autoEnabled && compressionMode == "auto")
+            let options = menu.item(withTitle: "工具与设置")?.submenu
+            precondition(options?.item(withTitle: "自动适配 · 待检测")?.submenu?.numberOfItems == 3)
+            precondition(
+                options?.item(withTitle: "SSH 传输压缩")?.submenu?.item(withTitle: "跟随自动适配")?.state == .on)
+            setCompression("1")
             rebuild()
             precondition(compressionEnabled)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "SSH 传输压缩")?.state == .on)
@@ -70,6 +75,72 @@ extension Zeus {
             }
             print("PASS AppKit host editor, menu variants, switch, sync isolation")
         } catch { fatalError(error.localizedDescription) }
-        exit(0)
+        verifyJobs()
+    }
+
+    func verifyJobs() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            fputs("FAIL proxy lifecycle timeout\n", stderr)
+            exit(1)
+        }
+        let job = Job("proxy", host: active!, store: store)
+        // A background SSH master may still have a copy of stdout.
+        job.testProgram = """
+            import subprocess
+            subprocess.Popen(['/bin/sleep','4'], stdin=subprocess.DEVNULL)
+            print('ZEUS_PORT=17898')
+            print('ZEUS_READY')
+            """
+        let started = ProcessInfo.processInfo.systemUptime
+        job.start { ok, _ in
+            guard ok, job.ready, job.proxyPort == 17898, ProcessInfo.processInfo.systemUptime - started < 2
+            else {
+                fputs("FAIL finished process still waiting on inherited pipe\n", stderr)
+                exit(1)
+            }
+            print("PASS direct process exit with inherited pipe")
+            self.verifyProxyTimeout()
+        }
+    }
+
+    func verifyProxyTimeout() {
+        let job = Job("proxy", host: active!, store: store)
+        job.testProgram = """
+            import signal, time
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            print('ZEUS_READY',flush=True)
+            time.sleep(15)
+            """
+        let started = ProcessInfo.processInfo.systemUptime
+        job.start(onReady: {
+            job.disconnect(grace: 0.1, forceAfter: 0.4)
+            job.disconnect()
+        }) { ok, text in
+            precondition(!ok && job.timedOut && job.stopped && !job.process.isRunning && !text.isEmpty)
+            precondition(ProcessInfo.processInfo.systemUptime - started < 2)
+            print("PASS hung proxy ignores EOF and TERM, deadline ends only the owned process")
+            self.verifyQuit()
+        }
+    }
+
+    func verifyQuit() {
+        let force = ProcessInfo.processInfo.environment["ZEUS_FORCE_TEST"] == "1"
+        testProxy = """
+            import sys, time
+            print('ZEUS_PORT=17897',flush=True)
+            print('ZEUS_READY',flush=True)
+            if \(force ? "True":"False"):
+                time.sleep(30)
+            else:
+                sys.stdin.read()
+            """
+        afterProxyReady = { [self] in
+            precondition(proxyOnline)
+            rebuild()
+            precondition(menu.item(withTitle: "强制退出 Zeus…")?.isEnabled == true)
+            afterProxyClose = { fatalError("quit must cancel queued actions") }
+            self.choose(force ? "forceQuit" : "quit")
+        }
+        run("proxy")
     }
 }

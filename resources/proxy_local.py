@@ -86,7 +86,7 @@ def mux(session, action, spec):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        timeout=10,
+        timeout=3 if action == "cancel" else 10,
     )
     if result.returncode and action == "forward":
         raise RuntimeError("SSH 拒绝反向转发，请检查远端转发权限或稍后重试。")
@@ -149,10 +149,14 @@ def lease(session, mac_port, preferred=0):
                 if child is not None:
                     child.stdin.close()
                     try:
-                        child.wait(timeout=6)
+                        child.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         child.terminate()
-                        child.wait(timeout=3)
+                        try:
+                            child.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                            child.wait(timeout=1)
                     finally:
                         child.stdout.close()
                     if child.returncode and sys.exc_info()[0] is None:
@@ -173,6 +177,11 @@ def maintain(session):
         with tempfile.NamedTemporaryFile(dir=state.parent, delete=False) as hint:
             hint.write(str(remote).encode("ascii"))
         os.replace(hint.name, state)
+        import adapt
+
+        # This master is now authenticated. Reuse it for first-run detection.
+        if not (session.state / "adaptation.json").is_file():
+            adapt.auto(session)
         print(f"ZEUS_PORT={remote}", flush=True)
         print("ZEUS_READY", flush=True)
         check_at = time.monotonic() + 15

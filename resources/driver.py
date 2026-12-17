@@ -12,6 +12,10 @@ import sys
 import time
 
 RES = Path(__file__).resolve().parent
+# -I suppresses user site packages and the current working directory.
+sys.path.insert(0, str(RES))
+import adapt
+
 REMOTE = "~/.local/share/zeus-remote"
 SSH = "/usr/bin/ssh"
 UNITS = {
@@ -55,15 +59,10 @@ class Session:
             fail("主机标识无效，请重新选择。")
         self.alias = alias
         self.base = [SSH, "-F", str(config)]
-        state = (
+        self.state = (
             Path.home() / "Library/Application Support/Zeus Remote/hosts" / alias[5:]
         )
-        compression = state / "ssh-compression"
-        if (
-            compression.is_file()
-            and not compression.is_symlink()
-            and compression.read_bytes() == b"1"
-        ):
+        if adapt.compression(self.state):
             self.base.append("-oCompression=yes")
         self.code = Path(
             os.environ.get(
@@ -145,6 +144,7 @@ class Session:
 
     def open_code(self, project=""):
         root = self.connect()
+        adapt.auto(self)
         self.configure_code()
         if project.startswith("/"):
             if not project.isprintable() or ".." in Path(project).parts:
@@ -348,6 +348,12 @@ class Session:
     def sync_extensions(self):
         self.configure_code()
         self.deploy(True)
+        cache = adapt.auto(self)
+        runtime = (
+            "ZEUS_CODE_ROOT=" + shlex.quote(cache + "/.vscode-server") + " "
+            if cache
+            else ""
+        )
         profile = dict(
             line.lower().rsplit("@", 1)
             for line in sp.check_output(
@@ -376,7 +382,7 @@ class Session:
                 chosen[name] = profile[name]
         print(
             self.run(
-                "python3 " + REMOTE + "/zeus-sync.py",
+                runtime + "python3 " + REMOTE + "/zeus-sync.py",
                 data=json.dumps(chosen).encode(),
                 timeout=2400,
             )
@@ -393,11 +399,28 @@ def main(action, *args):
         print(session.run(DIAGNOSTICS))
     elif action == "connect":
         session.connect()
+        adapt.auto(session)
+    elif action in ("autoForce", "autoOff", "autoReport", "detachCache"):
+        if action == "autoForce":
+            session.connect()
+            adapt.update(session, "force")
+        elif action in ("autoOff", "detachCache"):
+            adapt.update(session, "off")
+        print(adapt.report(session.state))
+    elif action == "verifyCode":
+        adapt.verify(session)
     elif action == "disconnect":
         session.control("stop")
     elif action == "code":
         session.open_code(*args)
     elif action == "terminal":
+        if (
+            args[0] == "shell"
+            and not (session.state / "adaptation.json").exists()
+            and not (session.state / "adapt-disabled").exists()
+        ):
+            session.run("true")
+            adapt.auto(session)
         session.terminal(*args)
     elif action == "repos":
         if args[0] in ("preview", "bind"):
@@ -405,13 +428,8 @@ def main(action, *args):
             session.deploy()
         os.execv(sys.executable, [sys.executable, str(RES / "sync/client.py"), *args])
     elif action in ("proxy", "diagnose"):
-        import importlib.util
+        import proxy_local as proxy
 
-        spec = importlib.util.spec_from_file_location(
-            "proxy_local", RES / "proxy_local.py"
-        )
-        proxy = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(proxy)
         if action == "proxy":
             proxy.maintain(session)
         else:
@@ -433,5 +451,5 @@ if __name__ == "__main__":
         main(*sys.argv[1:])
     except sp.CalledProcessError as exc:
         sys.exit("命令没有完成，请检查上方提示。退出码 " + str(exc.returncode))
-    except (OSError, RuntimeError, ValueError, sp.TimeoutExpired, IndexError) as exc:
+    except adapt.ERRORS as exc:
         sys.exit("操作超时" if isinstance(exc, sp.TimeoutExpired) else str(exc))

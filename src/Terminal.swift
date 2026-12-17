@@ -66,6 +66,7 @@ extension Zeus {
             installing = false
             if result.trimmingCharacters(in: .whitespacesAndNewlines) == "0" {
                 paused = false
+                if action == "bootstrap" { scheduleVerification() }
                 refresh(force: true)
                 if action == "bootstrap", active?.desktop == true {
                     choose("native")

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 let assets = Bundle.main.resourceURL!
@@ -108,6 +109,9 @@ final class Job {
     var ready = false
     var proxyPort: Int?
     var closed = false
+    #if TESTBUILD
+        var testProgram: String?
+    #endif
     let key: String
     init(_ key: String, host: Host, store: HostStore) {
         self.key = key
@@ -130,9 +134,34 @@ final class Job {
         closed = true
         try? input.fileHandleForWriting.close()
     }
-    func disconnect() {
+    static let proxyDeadline: TimeInterval = 12
+    private var timers = [Timer]()
+    private(set) var timedOut = false
+
+    // NSApplication may be in its termination run loop. DispatchQueue.main alone
+    // does not reliably service callbacks there.
+    static func after(_ delay: TimeInterval, repeats: Bool = false, _ action: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: delay, repeats: repeats) { _ in action() }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        return timer
+    }
+    func disconnect(grace: TimeInterval = 8, forceAfter: TimeInterval = Job.proxyDeadline) {
+        guard !stopped else { return }
         stopped = true
         finish()
+        guard key == "proxy" && process.isRunning else { return }
+        timers = [
+            Self.after(grace) { [weak self] in self?.signalProxy(SIGTERM) },
+            Self.after(forceAfter) { [weak self] in self?.signalProxy(SIGKILL) },
+        ]
+    }
+
+    func signalProxy(_ signal: Int32) {
+        // Never signal an SSH master, a process group, or an editor.
+        guard key == "proxy", stopped, process.isRunning, process.processIdentifier > 1 else { return }
+        timedOut = true
+        Darwin.kill(process.processIdentifier, signal)
     }
     func start(
         _ extra: [String] = [], secret: String? = nil, onReady: @escaping () -> Void = {},
@@ -140,6 +169,9 @@ final class Job {
     ) {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = ["-I", "-B", assets.appendingPathComponent("driver.py").path, key] + extra
+        #if TESTBUILD
+            if let program = testProgram { process.arguments = ["-IB", "-c", program] }
+        #endif
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardInput = input
         process.standardOutput = output
@@ -156,10 +188,27 @@ final class Job {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var lines = Data()
             var gotReady = false
+            // Descendants may keep the write end open, even after the driver
+            // has exited. Drain pending bytes but never wait for their EOF.
+            let reader = output.fileHandleForReading
+            let fd = reader.fileDescriptor
+            var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            var bytes = [UInt8](repeating: 0, count: 16384)
+            var drainUntil: TimeInterval?
             while true {
-                let block = output.fileHandleForReading.availableData
-                if block.isEmpty { break }
-                lines.append(block)
+                if !process.isRunning {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if drainUntil == nil { drainUntil = now + 0.25 }
+                    if let deadline = drainUntil, now >= deadline { break }
+                }
+                let n = Darwin.poll(&pollFD, 1, drainUntil == nil ? 150 : 0)
+                if n < 0 && errno == EINTR { continue }
+                if n == 0 && drainUntil == nil { continue }
+                guard n > 0 && pollFD.revents & Int16(POLLIN) != 0 else { break }
+                let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { break }
+                lines.append(contentsOf: bytes.prefix(count))
                 if !gotReady && lines.range(of: Data("ZEUS_READY\n".utf8)) != nil {
                     gotReady = true
                     let proxyLine = String(decoding: lines, as: UTF8.self).split(separator: "\n").first(
@@ -174,6 +223,7 @@ final class Job {
                 }
                 if lines.count > 1024 * 1024 { lines = Data(lines.suffix(65536)) }
             }
+            try? reader.close()
             process.waitUntilExit()
             let success = process.terminationStatus == 0
             let text = String(decoding: lines, as: UTF8.self).replacingOccurrences(
@@ -181,7 +231,9 @@ final class Job {
             ).trimmingCharacters(in: .whitespacesAndNewlines)
             DispatchQueue.main.async { [self] in
                 finish()
-                onEnd(success, text)
+                timers.forEach { $0.invalidate() }
+                timers.removeAll()
+                onEnd(success && !timedOut, timedOut ? "已停止本机代理进程。远端清理未确认，请重新连接并运行代理诊断。" : text)
             }
         }
     }

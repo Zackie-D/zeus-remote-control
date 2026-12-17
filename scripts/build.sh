@@ -21,7 +21,7 @@ plutil -lint "$app/Contents/Info.plist"
 project="$PWD"
 (cd "$temp"; /usr/bin/swift "$project/icon.swift"; /usr/bin/iconutil -c icns Zeus.iconset -o "$res/Zeus Remote.icns")
 cp "$temp/Zeus.iconset/icon_128x128.png" "$res/Brand.png"
-cp resources/{driver.py,install_remote.py,proxy_local.py,proxy_remote.py,packages.sh,Guide.html} "$res/"
+cp resources/{driver.py,adapt.py,adapt_remote.py,code_settings.py,install_remote.py,proxy_local.py,proxy_remote.py,packages.sh,Guide.html} "$res/"
 cp sync/{client.py,zeusfiles14.py} "$res/sync/"
 # Copy a fixed list so an editor backup, local config or cache cannot enter the app.
 while IFS= read -r item; do

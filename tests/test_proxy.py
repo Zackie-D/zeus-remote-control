@@ -240,3 +240,79 @@ class ProxyTest(unittest.TestCase):
             self.fail("link followed")
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertEqual((self.home / ".profile").read_text(), "export OLD=yes")
+
+    def leave_stale_lease(self):
+        # Simulate abrupt host shutdown without running Python finally blocks.
+        subprocess.run(
+            [
+                sys.executable,
+                "-IB",
+                "-c",
+                """
+import sys,os
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import proxy_remote as r
+with r.scoped_env(Path(sys.argv[2]),"bash",sys.argv[3],17897):
+    os._exit(0)
+""",
+                str(Path(remote.__file__).parent),
+                str(self.home),
+                CLIENT,
+            ],
+            check=True,
+        )
+
+    def test_recover_orphan_after_abrupt_shutdown(self):
+        rc = self.home / ".bashrc"
+        original = b"export SETTINGS=keep"
+        rc.write_bytes(original)
+        self.leave_stale_lease()
+        self.assertIn(b"# >>> Zeus Remote", rc.read_bytes())
+        with remote.scoped_env(self.home, "bash", CLIENT, 17898):
+            self.assertEqual(rc.read_bytes().count(b"# >>> Zeus Remote"), 1)
+        self.assertEqual(rc.read_bytes(), original)
+        self.assertFalse((self.home / ".profile").exists())
+        self.assertEqual(
+            [f.name for f in (self.home / ".local/share/zeus-remote/proxy").iterdir()],
+            ["lease.lock"],
+        )
+
+    def test_no_recovery_over_user_changes_or_bad_backup(self):
+        rc = self.home / ".bashrc"
+        rc.write_bytes(b"export SETTINGS=keep")
+        self.leave_stale_lease()
+        content = rc.read_bytes()
+        rc.write_bytes(content + b"\\n# preserve manual change")
+        with (
+            self.assertRaises(RuntimeError),
+            remote.scoped_env(self.home, "bash", CLIENT, 17898),
+        ):
+            self.fail("replaced a changed file")
+        self.assertTrue(rc.read_bytes().endswith(b"manual change"))
+        rc.write_bytes(content)
+        next(
+            (self.home / ".local/share/zeus-remote/proxy").glob("*.before")
+        ).write_bytes(b"changed")
+        with (
+            self.assertRaises(RuntimeError),
+            remote.scoped_env(self.home, "bash", CLIENT, 17898),
+        ):
+            self.fail("used a changed backup")
+        self.assertEqual(rc.read_bytes(), content)
+
+    def test_marker_without_receipt_does_not_authorize_restoring_files(self):
+        base = self.home / ".local/share/zeus-remote/proxy"
+        base.mkdir(parents=True)
+        guard = base / ("f" * 24)
+        guard.write_bytes(b"preserve")
+        rc = self.home / ".zshenv"
+        original = remote.rc_block(CLIENT, 17897, guard)
+        rc.write_bytes(original)
+        with (
+            self.assertRaises(RuntimeError),
+            remote.scoped_env(self.home, "zsh", CLIENT, 17898),
+        ):
+            self.fail("accepted marker without receipt")
+        self.assertEqual(rc.read_bytes(), original)
+        self.assertEqual(guard.read_bytes(), b"preserve")

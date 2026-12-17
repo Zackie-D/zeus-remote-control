@@ -11,7 +11,7 @@ h2{margin-top:36px;font-size:22px}h3{font-size:16px;color:var(--brand)}section{b
 code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}ol{margin:0;padding-left:22px}section>:last-child{margin-bottom:0}
 @media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:24px}}
 </style>
-<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.0.2</p></div></header>
+<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.1.0</p></div></header>
 <h2>第一次连接</h2>
 <section><ol><li>点顶栏闪电，选择<strong>添加主机</strong>。填远端 IP 或域名、SSH 端口和用户名。远端须已开启 SSH。</li>
 <li>选择<strong>密码</strong>或<strong>SSH 密钥</strong>。密码在 SSH 提示时输入。使用密钥时，远端需已登记公钥，Mac 选择对应私钥，或留空使用默认密钥和代理。首次连接请向管理员核对主机指纹。</li>
@@ -21,10 +21,12 @@ code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}o
 <section><h3>云端 Linux</h3><p>选择<strong>SSH + VS Code 打开工作区</strong>，自动检查并安装 Remote - SSH，打开 <code>~/zeus</code>。也可以输入远程绝对路径。仅连接时无需管理员权限。基础环境安装仅支持 Ubuntu。</p></section></div>
 <h2>日常开发</h2>
 <section><p><strong>远程终端</strong> 优先使用 iTerm2，缺少时打开系统终端。配置后的会话启用 Zsh，个人 .zshrc 保留。安装 Miniforge 后，使用 <code>conda activate mujoco</code>。</p>
-<p><strong>连接慢</strong>　「工具与设置 → SSH 传输压缩」适合低带宽线路，按主机保存，断开并从 Zeus 重新连接生效。首次安装 VS Code Server 时网络盘解压可能较慢。缺少 ss 命令时，代理会自动使用 Linux 内核监听表。</p>
+<p><strong>自动适配</strong>　连接时检查磁盘和 SSH 速度。家目录较慢时，优先在高速本地盘上缓存 VS Code Server 程序。工程、扩展和用户数据仍在原位置。容器重建后请从 Zeus 打开工作区。</p>
+<p>选择「工具与设置 → 自动适配」查看报告、重新检测或关闭。已有自定义路径会保留。「SSH 传输压缩」可跟随检测结果，也可手动开启或关闭，下次新建连接时生效。缺少 ss 命令时会使用 Linux 内核监听表。</p>
 <p><strong>工作区扩展</strong> 在 VS Code 的远程窗口连接成功后，选择「工具与设置 → 同步 VS Code 扩展」。界面扩展保留在 Mac。</p>
 <p><strong>显示和仿真</strong> 原生共享与 Moonlight 显示当前主屏，后者需另装 Sunshine 和 Moonlight 并配对。完全无屏时在「工具与设置」开启独立 Xfce。断开隧道保留窗口，停止桌面会关闭该桌面的程序。</p>
-<p><strong>切换和关闭</strong> 切换前先结束串流和桌面隧道，等待写入完成。切换时自动撤销当前代理。断开当前连接不会关闭独立的 VS Code 窗口和终端。长任务可在 tmux 中运行。</p></section>
+<p><strong>切换和关闭</strong> 切换前先结束串流和桌面隧道，等待写入完成。切换时自动撤销当前代理。断开当前连接不会关闭独立的 VS Code 窗口和终端。长任务可在 tmux 中运行。</p>
+<p><strong>退出和恢复</strong>　退出时最多等代理清理 12 秒。代理运行或清理期间，也可以从顶栏点「强制退出 Zeus…」。这会中断经过代理的请求，保留 VS Code、iTerm2 和本机代理应用。下次连接时自动检查本版留下的启动片段，发现变更会保留文件并提示检查。</p></section>
 <h2>VS Code 与 Codex 代理</h2><section>
 <p>仅为可信主机开启。先启动 Mac 的 HTTP 或混合代理，在「工具与设置 → 编辑主机与端口」填写本机端口，勾选「自动供 VS Code 和 Codex 使用」。也可以点「保持 Mac 代理通道」。远端其他本机进程也可使用通道。</p>
 <p>顶栏显示已连接和远端端口后，点「SSH + VS Code 打开工作区」。工具会避开已占用的 17897，自动配置新会话。云主机默认关闭。点已连接的代理项可停用自动代理。已有进程不会随设置更新。</p>

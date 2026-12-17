@@ -22,6 +22,11 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var waitingFor: URL?
     var loadFailure = false
     var quitting = false
+    private var forceQuitRequested = false
+    private var exitTimer: Timer?
+    #if TESTBUILD
+        var testProxy: String?
+    #endif
     var menuVisible = false
     func verifyNote(_ text: String) {
         if CommandLine.arguments.contains("--verify-menu") {
@@ -171,10 +176,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tools.autoenablesItems = false
         if active != nil {
             add(tools, "编辑主机与端口…", "slider.horizontal.3", "editHost")
-            let compression = add(
-                tools, "SSH 传输压缩", "arrow.down.right.and.arrow.up.left", "compression", enabled: !busy)
-            compression.state = compressionEnabled ? .on : .off
-            compression.toolTip = "按主机保存，适合低带宽连接。下次新建 SSH 连接时生效。"
+            addAdaptiveItems(tools)
             add(
                 tools, "一键配置 SSH 和 VS Code", "chevron.left.forwardslash.chevron.right", "code",
                 enabled: jobs["code"] == nil)
@@ -205,12 +207,15 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(tools, "版本与更新", "arrow.up.right.square", "update")
         add(menu, "工具与设置", "slider.horizontal.3").submenu = tools
         menu.addItem(.separator())
+        if jobs["proxy"] != nil {
+            add(menu, "强制退出 Zeus…", "exclamationmark.circle", "forceQuit")
+        }
         let quit = add(menu, "退出 Zeus", "power", "quit")
         quit.keyEquivalent = "q"
     }
 
     func refresh(force: Bool = false) {
-        guard let host = active, !paused,
+        guard !quitting, let host = active, !paused,
             jobs["overview"] == nil && (force || Date().timeIntervalSince(lastQuery) > 6)
         else { return }
         lastQuery = Date()
@@ -240,6 +245,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async { [weak self] in self?.choose(name) }
     }
     func choose(_ name: String) {
+        guard !quitting else { return }
         switch name {
         case "code": run("code")
         case "ssh": whenProxyAvailable { [weak self] in self?.terminal("shell") }
@@ -309,7 +315,14 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "mujoco":
             if jobs["mujoco"]?.ready == true { openWeb() } else { run("mujoco") }
         case "endweb": disconnect("mujoco")
-        case "compression": toggleCompression()
+        case let item where item.hasPrefix("compression/"):
+            setCompression(String(item.dropFirst("compression/".count)))
+        case "autoOff":
+            if ask("关闭当前主机的自动适配？", "仅撤销 Zeus 管理的 VS Code 安装路径，停止自动测速。项目、缓存文件、手动压缩与代理设置保留。", ["取消", "关闭"]) == 1
+            {
+                run(name)
+            }
+        case "autoReport", "autoForce": run(name)
         case "proxy": toggleProxy()
         case "diagnose": run("diagnose", [String(jobs["proxy"]?.proxyPort ?? 0)])
         case "moonlight":
@@ -321,6 +334,10 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 app.activate(options: [])
             }
         case "login": toggleLogin()
+        case "forceQuit":
+            forceQuitRequested = true
+            NSApp.terminate(nil)
+            forceQuitRequested = false
         case "quit": NSApp.terminate(nil)
         default:
             if name.hasPrefix("project/") {
@@ -354,18 +371,21 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if pins.removeValue(forKey: name) != nil && clipboardSource == name { clearClipboard() }
     }
     func run(_ name: String, _ extra: [String] = [], secret: String? = nil) {
-        guard let host = active, jobs[name] == nil else { return }
-        if ["code", "sync", "connect"].contains(name) && proxyPreference && !proxyOnline {
+        guard !quitting, let host = active, jobs[name] == nil else { return }
+        if ["code", "sync", "connect", "autoForce"].contains(name) && proxyPreference && !proxyOnline {
             whenProxyAvailable { [weak self] in self?.run(name, extra, secret: secret) }
             return
         }
-        if name != "disconnect" { paused = false }
+        if !["disconnect", "autoReport", "autoOff"].contains(name) { paused = false }
         let work = Job(name, host: host, store: store)
+        #if TESTBUILD
+            if name == "proxy" { work.testProgram = testProxy }
+        #endif
         jobs[name] = work
         work.start(
             extra, secret: secret,
-            onReady: { [weak self] in
-                guard let self else { return }
+            onReady: { [weak self, weak work] in
+                guard let self, let work, self.jobs[name] === work, !self.quitting else { return }
                 switch name {
                 case "mujoco":
                     self.openWeb()
@@ -375,7 +395,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             },
             onEnd: { [weak self, weak work] ok, text in
-                guard let self, let job = work else { return }
+                guard let self, let job = work, self.jobs[name] === job else { return }
                 self.jobs[name] = nil
                 if self.pins.removeValue(forKey: name) != nil && self.clipboardSource == name {
                     self.clearClipboard()
@@ -387,11 +407,16 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let callback = self.afterProxyClose
                     self.afterProxyClose = nil
                     if self.quitting {
-                        NSApp.reply(toApplicationShouldTerminate: true)
+                        self.completeQuit()
                         return
                     }
                     if job.stopped {
-                        if ok { callback?() } else { self.message("代理清理未完成", String(text.suffix(360))) }
+                        if ok {
+                            callback?()
+                        } else {
+                            let reason = text.isEmpty ? "代理进程意外结束，请重新连接。" : String(text.suffix(360))
+                            self.message("代理清理未完成", reason + "\n菜单已恢复，请重试刚才的操作。")
+                        }
                         return
                     }
                 }
@@ -414,7 +439,11 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return
                 }
                 switch name {
-                case "connect", "code": self.refresh(force: true)
+                case "connect", "code":
+                    if name == "code" { self.scheduleVerification() }
+                    self.refresh(force: true)
+                case "autoForce", "autoOff", "autoReport":
+                    self.message((self.active?.name ?? "") + " · 自动适配", text)
                 case "check": self.showCheck(text)
                 case "diagnose": self.message("远程网络与进程环境", text)
                 case "sync":
@@ -426,8 +455,16 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             })
     }
+    private func completeQuit() {
+        guard quitting, let timer = exitTimer else { return }
+        timer.invalidate()
+        exitTimer = nil
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if installing || jobs["repos"] != nil {
+        if quitting { return .terminateLater }
+        if installing || ["repos", "autoForce", "autoOff"].contains(where: { jobs[$0] != nil }) {
             message("正在处理任务", "请等待本次操作结束，或先停止等待终端。")
             return .terminateCancel
         }
@@ -435,14 +472,34 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             message("仍有任务在运行", "请先结束 Moonlight 串流或等待扩展同步完成。串流断开快捷键为 Control + Option + Shift + Q。")
             return .terminateCancel
         }
-        if ["proxy", "display", "native", "mujoco"].contains(where: { jobs[$0] != nil }) {
-            if ask("退出 Zeus？", "将断开本应用保持的隧道并结束本次演示。Ubuntu 上的虚拟桌面不会被主动关闭。", ["取消", "退出 Zeus"]) != 1 {
-                return .terminateCancel
+        let force = forceQuitRequested
+        #if !TESTBUILD
+            if ["proxy", "display", "native", "mujoco"].contains(where: { jobs[$0] != nil }) {
+                let action = force ? "强制退出 Zeus" : "退出 Zeus"
+                let note =
+                    force
+                    ? "将结束本次代理和隧道，可能来不及恢复远端设置。下次连接时请检查代理。VS Code、iTerm2 和本机代理应用会保持运行。"
+                    : "将断开本应用保持的隧道并结束本次演示。Ubuntu 上的虚拟桌面不会被主动关闭。"
+                guard ask(action + "？", note, ["取消", action]) == 1 else { return .terminateCancel }
             }
-        }
-        if jobs["proxy"] != nil {
+        #endif
+        if let proxy = jobs["proxy"] {
             quitting = true
-            disconnect("proxy")
+            afterProxyReady = nil
+            afterProxyClose = nil
+            proxy.disconnect()
+            // The main dispatch queue may be blocked inside NSApp.terminate.
+            // Observe the process directly in the modal loop in that case.
+            let deadline = ProcessInfo.processInfo.systemUptime + (force ? 1 : Job.proxyDeadline)
+            exitTimer = Job.after(0.1, repeats: true) { [weak self] in
+                guard let self, self.jobs["proxy"] === proxy else { return }
+                if proxy.process.isRunning {
+                    guard ProcessInfo.processInfo.systemUptime >= deadline else { return }
+                    proxy.signalProxy(SIGKILL)
+                }
+                self.jobs["proxy"] = nil
+                self.completeQuit()
+            }
             return .terminateLater
         }
         return .terminateNow

@@ -2,7 +2,9 @@
 
 import contextlib
 import fcntl
+import hashlib
 import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -139,6 +141,44 @@ def put(path, data, expected):
     os.replace(file.name, path)
 
 
+def receipt(before, installed):
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    return (
+        ("-" if before is None else digest(before)) + " " + digest(installed)
+    ).encode()
+
+
+def recover(rc, base):
+    # Only called with the remote account's exclusive lease. A marker alone
+    # never authorizes restoring a file or deleting concurrent edits.
+    if rc.is_symlink() or not rc.is_file():
+        return
+    current = rc.read_bytes()
+    marker = re.search(rb"(?m)^# >>> Zeus Remote proxy ([a-f0-9]{24})$", current)
+    if not marker:
+        return
+    guard = base / marker[1].decode("ascii")
+    record = base / (guard.name + rc.name + ".pending")
+    backup = base / (guard.name + rc.name + ".before")
+    if guard.is_symlink() or record.is_symlink() or backup.is_symlink():
+        raise RuntimeError("无法安全恢复代理设置。")
+    before = backup.read_bytes() if backup.is_file() else None
+    if not record.is_file() or record.read_bytes() != receipt(before, current):
+        raise RuntimeError("代理启动文件或备份有变更，已保留原文件，请检查 Zeus 标记。")
+    if guard.is_file():
+        guard.unlink()
+    if before is None:
+        if rc.is_symlink() or rc.read_bytes() != current:
+            raise RuntimeError("启动文件已更改")
+        rc.unlink()
+    else:
+        put(rc, before, current)
+        backup.unlink()
+    record.unlink()
+
+
 @contextlib.contextmanager
 def env_file(rc, base, guard, block):
     if rc.is_symlink() or (rc.exists() and not rc.is_file()):
@@ -157,11 +197,13 @@ def env_file(rc, base, guard, block):
     append = rc.name != ".bashrc" and bool(original)
     if append:
         block = b"\n" + block
-    put(
-        rc,
-        original + block if append else block + original,
-        original if existed else None,
-    )
+    installed = original + block if append else block + original
+    pending = base / (guard.name + rc.name + ".pending")
+    before = original if existed else None
+    with pending.open("xb") as file:
+        os.fchmod(file.fileno(), 0o600)
+        file.write(receipt(before, installed))
+    put(rc, installed, before)
     try:
         yield
     finally:
@@ -173,6 +215,7 @@ def env_file(rc, base, guard, block):
                     rc.unlink()
                 else:
                     put(rc, restored, current)
+                pending.unlink(missing_ok=True)
             else:
                 print(
                     "启动文件被编辑，已停用代理，请检查 Zeus 标记。",
@@ -214,6 +257,7 @@ def scoped_env(home, shell, connection, port):
 
         with contextlib.ExitStack() as stack:
             for rc in files:
+                recover(rc, base)
                 stack.enter_context(env_file(rc, base, guard, block))
             try:
                 guard.touch(mode=0o600)
@@ -353,6 +397,13 @@ if __name__ == "__main__":
         action = sys.argv[1]
         if action == "select":
             print(choose_port(int(sys.argv[2])))
+        elif action == "status":
+            gateway = os.environ.get("ZEUS_PROXY_URL", "")
+            port = next((p for p in range(17897, 17908) if gateway == url(p)), 0)
+            if port:
+                check_listener(port)
+            groups = process_report(port)
+            print(json.dumps([port, [[sum(v), len(v)] for v in groups.values()]]))
         else:
             number = int(sys.argv[2])
             if number and not 17897 <= number <= 17907:

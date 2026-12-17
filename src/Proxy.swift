@@ -1,7 +1,10 @@
 import AppKit
 
 extension Zeus {
-    var proxyOnline: Bool { jobs["proxy"]?.ready == true && jobs["proxy"]?.stopped == false }
+    var proxyOnline: Bool {
+        guard let job = jobs["proxy"] else { return false }
+        return job.ready && !job.stopped && job.process.isRunning
+    }
     var proxyPreference: Bool { active?.proxyEnabled == true }
 
     func addProxyItems() {
