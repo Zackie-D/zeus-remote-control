@@ -140,10 +140,9 @@ final class Job {
     private var timers = [Timer]()
     private(set) var timedOut = false
 
-    // NSApplication may be in its termination run loop. DispatchQueue.main alone
-    // does not reliably service callbacks there.
-    static func after(_ delay: TimeInterval, repeats: Bool = false, _ action: @escaping () -> Void) -> Timer {
-        let timer = Timer(timeInterval: delay, repeats: repeats) { _ in action() }
+    // In-app disconnects and host changes can overlap a modal dialog.
+    static func after(_ delay: TimeInterval, _ action: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in action() }
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .modalPanel)
         return timer

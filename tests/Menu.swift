@@ -137,22 +137,31 @@ extension Zeus {
     }
 
     func verifyQuit() {
-        let force = ProcessInfo.processInfo.environment["ZEUS_FORCE_TEST"] == "1"
+        let env = ProcessInfo.processInfo.environment
+        let cleaning = env["ZEUS_QUIT_TEST"] == "cleaning"
         testProxy = """
-            import sys, time
+            import os, sys, time
+            from pathlib import Path
             print('ZEUS_PORT=17897',flush=True)
             print('ZEUS_READY',flush=True)
-            if \(force ? "True":"False"):
-                time.sleep(30)
-            else:
-                sys.stdin.read()
+            sys.stdin.read()
+            time.sleep(1.5)
+            Path(os.environ['ZEUS_QUIT_DIR'], 'restored').touch()
             """
         afterProxyReady = { [self] in
             precondition(proxyOnline)
+            if cleaning { jobs["proxy"]?.disconnect() }
             rebuild()
-            precondition(menu.item(withTitle: "强制退出 Zeus…")?.isEnabled == true)
+            precondition(menu.item(withTitle: "退出 Zeus")?.isEnabled == true)
+            precondition(menu.item(withTitle: "强制退出 Zeus…") == nil)
             afterProxyClose = { fatalError("quit must cancel queued actions") }
-            self.choose(force ? "forceQuit" : "quit")
+            let stamp = URL(fileURLWithPath: env["ZEUS_QUIT_DIR"]!).appendingPathComponent("start")
+            try! String(Date().timeIntervalSince1970).write(to: stamp, atomically: true, encoding: .utf8)
+            if cleaning {
+                NSApp.terminate(nil)
+            } else {
+                choose("quit")
+            }
         }
         run("proxy")
     }

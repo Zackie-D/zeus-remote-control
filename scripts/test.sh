@@ -9,10 +9,20 @@ swiftc -swift-version 5 src/Host.swift tests/Profiles.swift -o build/profiles-te
 build/profiles-test
 bash scripts/build.sh test
 /usr/bin/python3 - <<'PY'
-import os, subprocess, time
-for force in ("0", "1"):
-    start = time.monotonic()
-    subprocess.run(["build/test/Zeus Remote.app/Contents/MacOS/Zeus"],
-                   env=dict(os.environ, ZEUS_FORCE_TEST=force), check=True, timeout=10)
-    print("PASS", "forced" if int(force) else "normal", "AppKit quit in", round(time.monotonic() - start, 2), "s", flush=True)
+import os, subprocess, tempfile, time
+from pathlib import Path
+for state in ("connected", "cleaning"):
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["build/test/Zeus Remote.app/Contents/MacOS/Zeus"],
+                       env=dict(os.environ, ZEUS_QUIT_TEST=state, ZEUS_QUIT_DIR=tmp),
+                       check=True, timeout=9)
+        elapsed = time.time() - float((Path(tmp) / "start").read_text())
+        restored = Path(tmp) / "restored"
+        foreground_cleanup = restored.exists()
+        deadline = time.monotonic() + 4
+        while not restored.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert restored.exists(), "proxy helper did not finish after quit"
+        assert not foreground_cleanup and elapsed < 1, f"quit waited for proxy cleanup ({elapsed:.3f}s)"
+        print("PASS", state, "AppKit quit in", round(elapsed, 3), "s, cleanup completed in background", flush=True)
 PY

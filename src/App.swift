@@ -23,8 +23,6 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var waitingFor: URL?
     var loadFailure = false
     var quitting = false
-    private var forceQuitRequested = false
-    private var exitTimer: Timer?
     #if TESTBUILD
         var testProxy: String?
     #endif
@@ -208,9 +206,6 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(tools, "版本与更新", "arrow.up.right.square", "update")
         add(menu, "工具与设置", "slider.horizontal.3").submenu = tools
         menu.addItem(.separator())
-        if jobs["proxy"] != nil {
-            add(menu, "强制退出 Zeus…", "exclamationmark.circle", "forceQuit")
-        }
         let quit = add(menu, "退出 Zeus", "power", "quit")
         quit.keyEquivalent = "q"
     }
@@ -337,10 +332,6 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 app.activate(options: [])
             }
         case "login": toggleLogin()
-        case "forceQuit":
-            forceQuitRequested = true
-            NSApp.terminate(nil)
-            forceQuitRequested = false
         case "quit": NSApp.terminate(nil)
         default:
             if name.hasPrefix("project/") {
@@ -419,10 +410,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.afterProxyUnavailable = nil
                     let callback = self.afterProxyClose
                     self.afterProxyClose = nil
-                    if self.quitting {
-                        self.completeQuit()
-                        return
-                    }
+                    if self.quitting { return }
                     if let fallback, !job.stopped, !ok {
                         let note = String(text.suffix(300)) + "\n可以只用 SSH 打开工作区。远程插件将使用已有网络配置，本次操作不会修改代理偏好。"
                         if self.ask("Mac 代理未就绪", note, ["取消", "仅用 SSH 打开"]) == 1 { fallback() }
@@ -473,15 +461,8 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             })
     }
-    private func completeQuit() {
-        guard quitting, let timer = exitTimer else { return }
-        timer.invalidate()
-        exitTimer = nil
-        NSApp.reply(toApplicationShouldTerminate: true)
-    }
-
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting { return .terminateLater }
+        if quitting { return .terminateNow }
         if installing || ["repos", "autoForce", "autoOff"].contains(where: { jobs[$0] != nil }) {
             message("正在处理任务", "请等待本次操作结束，或先停止等待终端。")
             return .terminateCancel
@@ -490,42 +471,19 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             message("仍有任务在运行", "请先结束 Moonlight 串流或等待扩展同步完成。串流断开快捷键为 Control + Option + Shift + Q。")
             return .terminateCancel
         }
-        let force = forceQuitRequested
-        #if !TESTBUILD
-            if ["proxy", "display", "native", "mujoco"].contains(where: { jobs[$0] != nil }) {
-                let action = force ? "强制退出 Zeus" : "退出 Zeus"
-                let note =
-                    force
-                    ? "将结束本次代理和隧道，可能来不及恢复远端设置。下次连接时请检查代理。VS Code、iTerm2 和本机代理应用会保持运行。"
-                    : "将断开本应用保持的隧道并结束本次演示。Ubuntu 上的虚拟桌面不会被主动关闭。"
-                guard ask(action + "？", note, ["取消", action]) == 1 else { return .terminateCancel }
-            }
-        #endif
-        if let proxy = jobs["proxy"] {
-            quitting = true
-            afterProxyReady = nil
-            afterProxyClose = nil
-            proxy.disconnect()
-            // The main dispatch queue may be blocked inside NSApp.terminate.
-            // Observe the process directly in the modal loop in that case.
-            let deadline = ProcessInfo.processInfo.systemUptime + (force ? 1 : Job.proxyDeadline)
-            exitTimer = Job.after(0.1, repeats: true) { [weak self] in
-                guard let self, self.jobs["proxy"] === proxy else { return }
-                if proxy.process.isRunning {
-                    guard ProcessInfo.processInfo.systemUptime >= deadline else { return }
-                    proxy.signalProxy(SIGKILL)
-                }
-                self.jobs["proxy"] = nil
-                self.completeQuit()
-            }
-            return .terminateLater
-        }
+        // Closing stdin hands cleanup to the existing helpers. AppKit must not
+        // wait for SSH or for a callback dispatched to its own termination loop.
+        quitting = true
+        afterProxyReady = nil
+        afterProxyUnavailable = nil
+        afterProxyClose = nil
         return .terminateNow
     }
+
     func applicationWillTerminate(_ notification: Notification) {
-        quitting = true
-        if let host = active { releaseMaster(host) }
-        for job in jobs.values { job.disconnect() }
+        // The proxy still needs its master to cancel just its own forwarding.
+        // External sessions keep their connection until OpenSSH expires it.
+        for job in jobs.values { job.finish() }
         clearClipboard()
     }
 }

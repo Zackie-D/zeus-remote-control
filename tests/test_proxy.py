@@ -122,6 +122,57 @@ class ProxyTest(unittest.TestCase):
         self.assertTrue(spec.startswith("127.0.0.1:17908:127.0.0.1:"))
         self.assertEqual(spec, mux.call_args_list[1].args[2])
 
+    def test_quit_during_setup_does_not_wait_for_remote_hello(self):
+        session = Mock(base=["ssh"], alias="test-host")
+        session.run.return_value = "17908"
+        child = Mock(stdout=io.BytesIO(), stdin=io.BytesIO(), returncode=0)
+        owner = io.BytesIO()
+        with (
+            patch.object(local, "check_proxy"),
+            patch.object(local, "mux") as mux,
+            patch.object(local.subprocess, "Popen", return_value=child),
+            patch.object(local.select, "select", side_effect=[([], [], []), ([owner], [], [])]),
+            self.assertRaises(InterruptedError),
+            local.lease(session, 7897, owner=owner),
+        ):
+            self.fail("quit during setup opened a relay")
+        self.assertTrue(child.stdin.closed)
+        self.assertEqual([c.args[1] for c in mux.call_args_list], ["forward", "cancel"])
+
+    def test_owner_close_revokes_forward_once_even_if_setup_is_blocked(self):
+        import os
+        import threading
+        read, write = os.pipe()
+        released = threading.Event()
+        cancel = Mock(side_effect=released.set)
+        with os.fdopen(read, "rb") as owner, local.owner_timeout(owner, timeout=1) as pending:
+            pending.callback(cancel)
+            os.close(write)
+            self.assertTrue(released.wait(2))
+            pending.close()
+        cancel.assert_called_once()
+
+    def test_orphaned_helper_expires_even_during_blocked_cleanup(self):
+        program = """
+import sys,time,proxy_local
+with proxy_local.owner_timeout(sys.stdin, timeout=0.2):
+    print("armed",flush=True)
+    time.sleep(5)
+"""
+        child = subprocess.Popen([sys.executable, "-B", "-c", program],
+                                 cwd=Path(local.__file__).parent, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "armed")
+            child.stdin.close()
+            self.assertEqual(child.wait(timeout=2), 1)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            child.stdout.close()
+            child.stdin.close()
+
     def test_never_cancel_a_rejected_forward(self):
         session = Mock(base=["ssh"], alias="zeus-123456abcdef")
         session.run.return_value = "17908"

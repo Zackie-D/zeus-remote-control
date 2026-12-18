@@ -18,7 +18,7 @@ bash Install.command
 
 首次缺少编译工具时，先完成 `xcode-select --install`，然后重跑安装。安装器只编译当前 Mac 的架构，验证签名并安装到 `~/Applications/Zeus Remote.app`。如已使用 GitHub SSH，也可改用 `git@github.com:Zackie-D/zeus-remote-control.git`。
 
-**使用通用安装包**　如果拿到 `Zeus-Remote-1.3.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.3.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
+**使用通用安装包**　如果拿到 `Zeus-Remote-1.3.1-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.3.1-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
 
 ## 首次连接
 
@@ -70,7 +70,7 @@ bash Install.command
 
 **远端改动**　应用分流期间会临时调整该账号的 VS Code 远端 HTTP 设置，并原子交换所选插件的启动入口，保留原程序。常规断开时恢复。请先阅读[兼容性、备份与恢复](docs/使用与迁移.md#扩展和代理)。只希望保留插件原始目录时，可选「关闭」或「开发会话」。
 
-**退出与恢复**　普通退出最多等待代理清理 12 秒。代理运行或清理时，顶栏也提供 **强制退出 Zeus…**。强制退出可能中断经该代理传输的请求。下次连接时工具会检查本版留下的启动片段，遇到用户改动则保留文件。外部编辑器、终端和本机代理应用继续运行。
+**退出与恢复**　点「退出 Zeus」或按 ⌘Q 可直接关闭菜单栏应用，无需再次确认。代理和隧道在后台清理，经过这些通道的请求会中断。VS Code、iTerm2、Clash 和已有 SSH 连接继续运行。安装、同步、适配写入或 Moonlight 串流进行中时会提示先完成任务。
 
 极简 Linux 缺少 `ss` 时会自动使用内核监听表。低带宽云服务器的排查步骤见[云端连接较慢](docs/使用与迁移.md#云端连接较慢)。
 
