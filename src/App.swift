@@ -127,10 +127,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(menu, "添加主机…", "plus.circle", "addHost", enabled: !loadFailure)
         }
         if active != nil {
-            add(
-                menu, jobs["code"] == nil ? "SSH + VS Code 打开工作区" : "正在打开 VS Code…",
-                "chevron.left.forwardslash.chevron.right", "code", enabled: jobs["code"] == nil)
-            add(menu, "VS Code 打开远程路径…", "folder.badge.plus", "path", enabled: jobs["code"] == nil)
+            addWorkspaceItems()
             makeProjects()
             add(menu, "打开工程", "folder", enabled: jobs["code"] == nil).submenu = projects
             add(
@@ -254,13 +251,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(alias, forType: .string)
             }
-        case "path":
-            let path = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
-            path.placeholderString = "/srv/workspace"
-            if ask("打开远程目录", "填写服务器上已有的绝对路径。", ["打开", "取消"], view: path) == 0, path.stringValue.hasPrefix("/")
-            {
-                run("code", [path.stringValue])
-            }
+        case "path": editWorkspacePath()
         case "connect": run("connect")
         case "disconnectHost": stopSession()
         case "bootstrap": prepareHost()
@@ -446,7 +437,10 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 switch name {
                 case "connect", "code":
-                    if name == "code" { self.scheduleVerification() }
+                    if name == "code" {
+                        if !self.menuVisible { self.rebuild() }
+                        self.scheduleVerification()
+                    }
                     self.refresh(force: true)
                 case "autoForce", "autoOff", "autoReport":
                     self.message((self.active?.name ?? "") + " · 自动适配", text)

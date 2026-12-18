@@ -18,7 +18,7 @@ bash Install.command
 
 首次缺少编译工具时，先完成 `xcode-select --install`，然后重跑安装。安装器只编译当前 Mac 的架构，验证签名并安装到 `~/Applications/Zeus Remote.app`。如已使用 GitHub SSH，也可改用 `git@github.com:Zackie-D/zeus-remote-control.git`。
 
-**使用通用安装包**　如果拿到 `Zeus-Remote-1.3.1-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.3.1-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
+**使用通用安装包**　如果拿到 `Zeus-Remote-1.4.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.4.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
 
 ## 首次连接
 
@@ -30,12 +30,16 @@ bash Install.command
 | 想做什么 | 顶栏入口 | 需要什么 |
 | --- | --- | --- |
 | 打开远程代码 | SSH + VS Code 打开工作区 | 能通过 SSH 登录，自动检查并安装 Remote - SSH |
-| 进入云服务器已有目录 | VS Code 打开远程路径 | 例如 `/srv/project`，已有目录使用绝对路径 |
+| 进入云服务器已有目录 | VS Code 打开远程路径 | 填写绝对路径并点「保存并打开」，以后从顶栏直接打开 |
 | 打开远程 Shell | SSH 终端 | iTerm2 优先，系统终端备用 |
 | 配好 Ubuntu 桌面开发机 | 一键配置 Ubuntu 并访问桌面 | Ubuntu 24.04 为验证基线，安装缺失包时需 sudo，原生共享需已登录 GNOME X11 |
 | 只配置 Ubuntu 服务器 | 配置 Ubuntu 开发环境 | 使用服务器类型，跳过图形组件 |
 | 带回开发机上的提交 | 工程同步 → 工程 → Ubuntu → Mac | 先预览并确认，Git 推送由自己完成 |
 | 切换或关闭 | 断开当前连接、切换主机、退出 Zeus | 先结束串流、同步和配置，外部编辑器和终端独立保留 |
+
+### 记住远程工作区
+
+首次选择「VS Code 打开远程路径…」，填写远端已有的目录并点「保存并打开」。下次直接点「VS Code 打开 · 路径」。在「更改工作区路径…」中可以修改或恢复 `~/zeus`。每台主机独立保存。单独打开工程及工程同步仍使用原有的 `~/zeus`。
 
 ### 修改 Host 与升级
 

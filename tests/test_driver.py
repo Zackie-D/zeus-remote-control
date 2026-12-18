@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shlex
 import sys
 import tempfile
 import unittest
@@ -42,7 +43,9 @@ if "--list-extensions" in sys.argv and (root/"ext").exists(): print((root/"ext")
 """)
         cli.chmod(0o700)
         self.session.code=cli
-        with patch.object(self.session,"connect",return_value="/home/dev/zeus"):
+        self.session.state = self.home / "isolated"
+        self.session.state.mkdir()
+        with patch.object(self.session,"connect",return_value="/home/dev/zeus"), patch.object(self.session,"run",return_value="ZEUS_DIRECTORY_OK"), patch.object(driver.adapt,"auto"):
             self.session.open_code("示例 project")
             self.session.open_code("/srv/extra")
             with self.assertRaises(RuntimeError):self.session.open_code("../outside")
@@ -50,6 +53,56 @@ if "--list-extensions" in sys.argv and (root/"ext").exists(): print((root/"ext")
         self.assertEqual(sum('--install-extension' in x for x in args),1)
         self.assertIn(["--new-window","--remote","ssh-remote+"+ALIAS,"/home/dev/zeus/示例 project"],args)
         self.assertIn(["--new-window","--remote","ssh-remote+"+ALIAS,"/srv/extra"],args)
+
+    def test_workspace_is_per_host_and_survives_restart_and_rename(self):
+        with patch.object(Path, "home", return_value=self.home), patch.object(
+            driver.adapt, "auto"
+        ), patch.object(driver.Session, "configure_code"), patch.object(
+            driver.Session, "connect", return_value="/home/dev/zeus"
+        ), patch.object(driver.Session, "run", return_value="ZEUS_DIRECTORY_OK"), patch.object(
+            driver.sp, "run"
+        ) as launch:
+            def open_path(alias, identity, project=""):
+                session = driver.Session(alias, self.home / "config", identity)
+                session.state.mkdir(parents=True, exist_ok=True)
+                session.open_code(project)
+                return launch.call_args.args[0][-1]
+
+            path = "/srv/项目 folder"
+            self.assertEqual(open_path(ALIAS, HOST_ID, path), path)
+            self.assertEqual(open_path("Renamed", HOST_ID), path)
+            self.assertEqual(open_path(ALIAS, "000000000001"), "/home/dev/zeus")
+            self.assertEqual(open_path(ALIAS, HOST_ID, "demo"), "/home/dev/zeus/demo")
+            self.assertEqual(open_path(ALIAS, HOST_ID), path)
+            self.assertEqual(open_path(ALIAS, HOST_ID, "~/zeus"), "/home/dev/zeus")
+            self.assertEqual(open_path(ALIAS, HOST_ID), "/home/dev/zeus")
+
+    def test_failed_open_never_replaces_workspace(self):
+        self.session.state = self.home
+        path = "/srv/John's files; $(exit 1)"
+        with patch.object(driver.adapt, "auto"), patch.object(
+            self.session, "configure_code"
+        ), patch.object(self.session, "connect", return_value="/home/dev/zeus"), patch.object(
+            self.session, "run", return_value="ZEUS_DIRECTORY_OK"
+        ) as ssh, patch.object(driver.sp, "run") as launch:
+            self.session.open_code(path)
+            self.assertIn(shlex.quote(path), ssh.call_args.args[0])
+            saved = self.home / "workspace-path"
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            ssh.return_value = "missing"
+            with self.assertRaises(RuntimeError):
+                self.session.open_code("/srv/missing")
+            self.assertEqual(launch.call_count, 1)
+            ssh.return_value = "ZEUS_DIRECTORY_OK"
+            launch.side_effect = subprocess.CalledProcessError(1, "code")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.session.open_code("/srv/another")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.session.open_code("~/zeus")
+            for invalid in ("/srv/../bad", "/srv/bad\npath"):
+                with self.assertRaises(RuntimeError):
+                    self.session.open_code(invalid)
+            self.assertEqual(saved.read_text(), path)
 
     def test_installer_only_in_owned_tree(self):
         data={'bin/demo':base64.b64encode(b'one').decode()}

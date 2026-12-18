@@ -145,17 +145,36 @@ class Session:
                 fail("请在 VS Code 中确认 Remote - SSH 已启用。")
 
     def open_code(self, project=""):
-        root = self.connect()
-        adapt.auto(self)
-        self.configure_code()
+        # A project under ~/zeus is a one-off selection, not a new default.
+        preference = self.state / "workspace-path"
+        remember = project.startswith("/") or project == "~/zeus"
+        if not project and preference.is_file() and not preference.is_symlink():
+            saved = preference.read_text(encoding="utf-8")
+            if saved.startswith("/"):
+                project = saved
         if project.startswith("/"):
             if not project.isprintable() or ".." in Path(project).parts:
                 fail("请使用远程绝对路径。")
             root = project
-        elif project:
-            if project.startswith(".") or "/" in project or not project.isprintable():
+            quoted = shlex.quote(root)
+            probe = self.run(
+                f"if test -d {quoted} && test -x {quoted} && test -r {quoted}; "
+                "then echo ZEUS_DIRECTORY_OK; fi"
+            )
+            if probe.splitlines()[-1:] != ["ZEUS_DIRECTORY_OK"]:
+                fail("远端目录不存在或无法访问，请检查路径或选择「更改工作区路径」。")
+        else:
+            if project == "~/zeus":
+                project = ""
+            if project and (
+                project.startswith(".") or "/" in project or not project.isprintable()
+            ):
                 fail("工程目录无效。")
-            root += "/" + project
+            root = self.connect()
+            if project:
+                root += "/" + project
+        adapt.auto(self)
+        self.configure_code()
         sp.run(
             [
                 str(self.code),
@@ -167,6 +186,14 @@ class Session:
             check=True,
             timeout=60,
         )
+        if remember:
+            try:
+                if project:
+                    adapt.write(preference, project.encode("utf-8"))
+                else:
+                    preference.unlink(missing_ok=True)
+            except OSError:
+                fail("已请求 VS Code 打开目录，但无法保存该主机的工作区设置。")
 
     def deploy(self, full=False):
         # Transfer only files bundled with this application, without any credentials.

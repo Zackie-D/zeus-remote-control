@@ -11,7 +11,7 @@ h2{margin-top:36px;font-size:22px}h3{font-size:16px;color:var(--brand)}section{b
 code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}ol{margin:0;padding-left:22px}section>:last-child{margin-bottom:0}
 @media(max-width:620px){.grid{grid-template-columns:1fr}main{padding-top:24px}}
 </style>
-<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.3.1</p></div></header>
+<main><header><img src="Brand.png" alt=""><div><h1>Zeus Remote</h1><p>macOS 菜单栏远程开发助手 · 1.4.0</p></div></header>
 <h2>第一次连接</h2>
 <section><ol><li>点顶栏闪电，选择<strong>添加主机</strong>。在 <strong>SSH Host</strong> 填写名称，例如 <code>lab-gpu</code>。再填远端 IP 或域名、SSH 端口和用户名。远端须已开启 SSH。</li>
 <li>选择<strong>密码</strong>或<strong>SSH 密钥</strong>。密码在 SSH 提示时输入。使用密钥时，远端需已登记公钥，Mac 选择对应私钥，或留空使用默认密钥和代理。首次连接请向管理员核对主机指纹。</li>
@@ -19,8 +19,9 @@ code{font: .88em ui-monospace,monospace;overflow-wrap:anywhere}li{margin:8px 0}o
 <section><h3>共用一个 SSH Host</h3><p>配置直接写入 <code>~/.ssh/config</code>。终端运行 <code>ssh lab-gpu</code>，VS Code 选择同名主机。名称以英文字母或数字开头，可包含点、短横线和下划线，最多 63 位。请在标记区块外编辑个人规则。</p><p>升级或改名后，通过顶栏重新打开工程。只改 Host 会保留工程绑定、同步历史和代理设置。旧版主机名称无效或重复时会自动调整，可在「切换主机 → 编辑当前主机」修改。</p></section>
 <h2>选择工作方式</h2>
 <div class="grid"><section><h3>Ubuntu 桌面</h3><p>选择<strong>一键配置 Ubuntu 并访问桌面</strong>，在终端完成 sudo 验证。应用会安装基础开发组件并打开 VS Code。GNOME 需已登录 X11 且有活动显示输出，按提示复制临时口令到 Mac 屏幕共享。</p></section>
-<section><h3>云端 Linux</h3><p>选择<strong>SSH + VS Code 打开工作区</strong>，自动检查并安装 Remote - SSH，打开 <code>~/zeus</code>。也可以输入远程绝对路径。仅连接时无需管理员权限。基础环境安装仅支持 Ubuntu。</p></section></div>
+<section><h3>云端 Linux</h3><p>选择<strong>SSH + VS Code 打开工作区</strong>，自动检查并安装 Remote - SSH，默认打开 <code>~/zeus</code>。仅连接时无需管理员权限。基础环境安装仅支持 Ubuntu。</p></section></div>
 <h2>日常开发</h2>
+<section><h3>记住远程工作区</h3><p>首次选择「VS Code 打开远程路径…」，输入已有的绝对路径并点「保存并打开」。下次直接点顶栏中的「VS Code 打开 · 路径」。每台主机单独记忆，切换主机或重启后仍有效。</p><p>在「更改工作区路径…」中可以编辑原路径或恢复 <code>~/zeus</code>。打开单个工程不会改变默认工作区，工程同步仍使用 <code>~/zeus</code>。</p></section>
 <section><p><strong>远程终端</strong> 优先使用 iTerm2，缺少时打开系统终端。配置后的会话启用 Zsh，个人 .zshrc 保留。安装 Miniforge 后，使用 <code>conda activate mujoco</code>。</p>
 <p><strong>自动适配</strong>　连接时检查磁盘和 SSH 速度。家目录较慢时，优先在高速本地盘上缓存 VS Code Server 程序。工程、扩展和用户数据仍在原位置。容器重建后请从 Zeus 打开工作区。</p>
 <p>选择「工具与设置 → 自动适配」查看报告、重新检测或关闭。已有自定义路径会保留。「SSH 传输压缩」可跟随检测结果，也可手动开启或关闭，下次新建连接时生效。缺少 ss 命令时会使用 Linux 内核监听表。</p>

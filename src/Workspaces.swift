@@ -1,6 +1,58 @@
 import AppKit
 
 extension Zeus {
+    var workspacePath: String? {
+        guard let file = optionFile("workspace-path"),
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
+            let value = try? String(contentsOf: file, encoding: .utf8),
+            value.hasPrefix("/"), !value.contains(where: { $0.isNewline })
+        else { return nil }
+        return value
+    }
+
+    func addWorkspaceItems() {
+        let saved = workspacePath
+        let available = jobs["code"] == nil
+        let title =
+            saved.map { value in
+                let short = value.count > 32 ? "…" + String(value.suffix(31)) : value
+                return "VS Code 打开 · " + short
+            } ?? "SSH + VS Code 打开工作区"
+        add(
+            menu, available ? title : "正在打开 VS Code…",
+            "chevron.left.forwardslash.chevron.right", "code", enabled: available
+        ).toolTip = saved ?? "~/zeus"
+        add(
+            menu, saved == nil ? "VS Code 打开远程路径…" : "更改工作区路径…",
+            "folder.badge.plus", "path", enabled: available)
+    }
+
+    func editWorkspacePath() {
+        guard let host = active else { return }
+        let saved = workspacePath
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        field.placeholderString = "/srv/workspace"
+        field.stringValue = saved ?? "~/zeus"
+        field.setAccessibilityLabel("远程工作区路径")
+        let actions = ["保存并打开", "取消"] + (saved == nil ? [] : ["恢复 ~/zeus"])
+        while true {
+            let result = ask("打开远程目录", "填写 \(host.name) 上已有的绝对路径。打开后会记住，下次从顶栏直接进入。", actions, view: field)
+            guard result == 0 || result == 2, active?.id == host.id else { return }
+            let path =
+                result == 2 ? "~/zeus" : field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard
+                path == "~/zeus"
+                    || (path.hasPrefix("/") && !path.split(separator: "/").contains("..")
+                        && !path.contains(where: { $0.isNewline }))
+            else {
+                message("请检查工作区路径", "填写以 / 开头的远端目录，或使用默认的 ~/zeus。")
+                continue
+            }
+            run("code", [path])
+            return
+        }
+    }
+
     var registry: URL {
         store.state(active ?? Host()).appendingPathComponent("projects.json")
     }

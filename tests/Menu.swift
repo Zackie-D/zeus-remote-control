@@ -57,6 +57,13 @@ extension Zeus {
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") != nil)
             precondition(menu.item(withTitle: "切换主机")?.submenu?.items.first?.state == .on)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "无屏备用桌面 · Xfce") != nil)
+            let pathFile = store.state(trusted).appendingPathComponent("workspace-path")
+            let workspace = "/srv/测试 workspace"
+            try store.write(Data(workspace.utf8), pathFile)
+            rebuild()
+            precondition(
+                menu.item(withTitle: "VS Code 打开 · " + workspace)?.representedObject as? String == "code")
+            precondition(menu.item(withTitle: "更改工作区路径…")?.representedObject as? String == "path")
             let reg = registry
             try store.write(Data("{\"Demo\":\"Demo\"}".utf8), reg)
             precondition(syncMenu().item(withTitle: "Demo")?.submenu?.numberOfItems == 3)
@@ -69,6 +76,8 @@ extension Zeus {
             precondition(menu.item(withTitle: "保持 Mac 代理通道") != nil)
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") == nil)
             precondition(menu.item(withTitle: "SSH + VS Code 打开工作区")?.isEnabled == true)
+            precondition(menu.item(withTitle: "VS Code 打开远程路径…")?.isEnabled == true)
+            precondition(menu.item(withTitle: "更改工作区路径…") == nil)
             precondition(syncMenu().item(withTitle: "Demo") == nil && lastList.isEmpty && reg != registry)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "一键配置 SSH 和 VS Code") != nil)
             if let path = ProcessInfo.processInfo.environment["ZEUS_TEST_PREVIEW"] {
