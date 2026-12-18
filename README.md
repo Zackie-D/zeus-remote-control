@@ -8,17 +8,17 @@
 
 适用于 macOS 14 及以上，支持 Apple Silicon 和 Intel。需要 Apple Command Line Tools 自带的 Git 和 Python 3.9+。先装好 [VS Code](https://code.visualstudio.com/) 和 [iTerm2](https://iterm2.com/)。没有 iTerm2 时会使用系统终端。桌面、容器和仿真组件按需安装。
 
-**从仓库安装**　下载 [v1.2.0 源码](https://github.com/Zackie-D/zeus-remote-control/archive/refs/tags/v1.2.0.zip) 并解压，双击 `Install.command`。也可以在已获仓库访问权限的 Mac 上执行以下命令。
+**从仓库安装**　下载 [v1.3.0 源码](https://github.com/Zackie-D/zeus-remote-control/archive/refs/tags/v1.3.0.zip) 并解压，双击 `Install.command`。也可以在已获仓库访问权限的 Mac 上执行以下命令。
 
 ```bash
-git clone --branch v1.2.0 https://github.com/Zackie-D/zeus-remote-control.git
+git clone --branch v1.3.0 https://github.com/Zackie-D/zeus-remote-control.git
 cd zeus-remote-control
 bash Install.command
 ```
 
 首次缺少编译工具时，先完成 `xcode-select --install`，然后重跑安装。安装器只编译当前 Mac 的架构，验证签名并安装到 `~/Applications/Zeus Remote.app`。如已使用 GitHub SSH，也可改用 `git@github.com:Zackie-D/zeus-remote-control.git`。
 
-**使用通用安装包**　如果拿到 `Zeus-Remote-1.2.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.2.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
+**使用通用安装包**　如果拿到 `Zeus-Remote-1.3.0-macOS-universal.zip` 与配套校验文件，先执行 `shasum -a 256 -c Zeus-Remote-1.3.0-macOS-universal.zip.sha256`，解压后把应用拖到「应用程序」打开。当前版本使用本地临时签名，没有 Apple Developer ID 公证。遇到 macOS 拦截时优先审查源码并本地构建。无需关闭系统安全设置。
 
 ## 首次连接
 
@@ -52,11 +52,23 @@ bash Install.command
 - **工具与设置 → SSH 传输压缩** 默认跟随检测结果，也可手动指定。压缩在下次新建 SSH 连接时生效，旧版保存的手动选择会保留。
 - 打开工作区后后台检查服务、扩展宿主和 Codex 的进程环境。自动适配不会授予代理访问权限、安装付费服务或替你登录。详见[检测与恢复](docs/使用与迁移.md#自动适配)。
 
-## 让远程 VS Code 和 Codex 使用 Mac 代理
+## 按主机分配 Mac 代理
 
-默认关闭。仅在可信主机启用，远端本机的其他进程也可能使用该通道。先启动 Mac 的 HTTP 或混合代理，在「工具与设置 → 编辑主机与端口」填写本机端口，勾选「自动供 VS Code 和 Codex 使用」并保存连接。也可点顶栏 **保持 Mac 代理通道**。一键环境配置、SSH + VS Code、打开工程和扩展同步会先检查通道。顶栏显示远端回环端口，首选 `17897`，占用时自动另选空闲端口并记住，既有转发保持原状。
+在顶栏「切换主机」选中目标，打开 **代理模式**。首次授权和从旧版升级的已授权主机默认使用 **仅 AI 插件**。未授权的主机保持关闭。在「工具与设置 → 编辑主机与端口」设置 Mac 的 HTTP 或混合代理端口（默认 `7897`）。同一远端主机上的其他进程也可能访问回环端口，仅对可信主机启用。
 
-点 **诊断 VS Code 与代理** 查看 OpenAI、ChatGPT、GitHub 的无凭据网络响应，以及远端 VS Code Server、扩展宿主和 Codex 进程的代理环境。HTTP 405 可能是接口拒绝 HEAD 方法，不能证明账号登录成功。以前打开的窗口需要保存工作后安全重连，详见[代理与旧会话](docs/使用与迁移.md#扩展和代理)。点击已连接的代理菜单项可以关闭该主机的自动代理。
+| 模式 | 使用 Mac 代理的范围 |
+| --- | --- |
+| 仅 AI 插件 | 远端 VS Code 启动的 Codex、Claude Code 后台程序 |
+| 自定义 AI 插件 | 只选 Codex 或只选 Claude Code |
+| VS Code 扩展 | 两个 AI 后台程序及遵循 VS Code HTTP 配置的远端扩展 |
+| 开发会话 | 通过同一 SSH 复用连接启动的 Shell、VS Code 和支持代理变量的工具 |
+| 关闭 | 撤销该主机的 Zeus 通道，保留用户自己的网络配置 |
+
+常规代码编辑、SSH、工程同步和文件传输继续走原来的 SSH 连接。默认模式不向普通终端、VS Code Server 或扩展宿主导出代理变量。插件的子进程可能继承代理。Zeus 不控制自行配置的 VPN、应用代理或手写 SSH 跳转规则。
+
+**生效与检查**　选择模式后，从顶栏重新打开远程工程。旧窗口可能保留上次的环境，切换前请保存工作。点「诊断 VS Code 与代理」查看各进程是否匹配当前模式以及无凭据网络测试结果。不同模式使用独立端口范围。端口连通不代表账号已登录。
+
+**远端改动**　应用分流期间会临时调整该账号的 VS Code 远端 HTTP 设置，并原子交换所选插件的启动入口，保留原程序。常规断开时恢复。请先阅读[兼容性、备份与恢复](docs/使用与迁移.md#扩展和代理)。只希望保留插件原始目录时，可选「关闭」或「开发会话」。
 
 **退出与恢复**　普通退出最多等待代理清理 12 秒。代理运行或清理时，顶栏也提供 **强制退出 Zeus…**。强制退出可能中断经该代理传输的请求。下次连接时工具会检查本版留下的启动片段，遇到用户改动则保留文件。外部编辑器、终端和本机代理应用继续运行。
 

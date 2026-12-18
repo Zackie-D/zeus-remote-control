@@ -121,6 +121,7 @@ final class Job {
         env["ZEUS_SSH_CONFIG"] = store.config.path
         env["ZEUS_ENDPOINT"] = host.endpoint
         env["ZEUS_STATE"] = store.state(host).path
+        env["ZEUS_PROXY_MODE"] = host.route.rawValue
         env["ZEUS_PROXY_PORT"] = String(host.proxyPort)
         env["ZEUS_CODE"] = codePath
         let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")

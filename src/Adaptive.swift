@@ -88,6 +88,8 @@ extension Zeus {
                     self.autoEnabled, let host = self.active
                 else { return }
                 let check = Job("verifyCode", host: host, store: self.store)
+                check.process.environment?["ZEUS_ACTIVE_PROXY_PORT"] = String(
+                    self.proxyOnline ? self.jobs["proxy"]?.proxyPort ?? 0 : 0)
                 check.start(onReady: {}) { _, _ in }
             }
         }

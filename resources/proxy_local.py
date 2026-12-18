@@ -2,7 +2,6 @@
 
 import contextlib
 import os
-from pathlib import Path
 import select
 import shlex
 import socket
@@ -11,19 +10,29 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
+
+from app_routes import APP_MODES, ports
 
 SOURCE = Path(__file__).with_name("proxy_remote.py")
 
 
-def command(verb, port=0):
-    return (
-        "python3 -u -c "
-        + shlex.quote(SOURCE.read_text())
-        + " "
-        + verb
-        + " "
-        + str(port)
+def command(verb, port=0, mode=None):
+    mode = os.environ.get("ZEUS_PROXY_MODE", "ai") if mode is None else mode
+    if mode not in APP_MODES or verb not in (
+        "select",
+        "check",
+        "serve",
+        "diagnose",
+        "status",
+    ):
+        raise ValueError("无效代理模式或命令")
+    # One self-contained remote program, without any remote Python package install.
+    source = "\n".join(
+        SOURCE.with_name(filename).read_text()
+        for filename in ("code_settings.py", "app_routes.py", SOURCE.name)
     )
+    return "python3 -IBu -c " + shlex.quote(source) + f" {verb} {int(port)} {mode}"
 
 
 def check_proxy(port):
@@ -83,6 +92,7 @@ def relay(listener, mac_port, done):
 def mux(session, action, spec):
     result = subprocess.run(
         session.base + ["-O", action, "-R", spec, session.alias],
+        check=False,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -102,7 +112,7 @@ def lease(session, mac_port, preferred=0):
     selected = session.run(command("select", preferred)).splitlines()[-1]
     if (
         not selected.isdigit()
-        or not 17897 <= int(selected) <= 17907
+        or int(selected) not in ports(os.environ.get("ZEUS_PROXY_MODE", "ai"))
         or not session.control("check")
     ):
         raise RuntimeError("没有可用的 SSH 复用连接，请先连接主机。")
@@ -128,12 +138,10 @@ def lease(session, mac_port, preferred=0):
                 stdout=subprocess.PIPE,
             )
             if (
-                not select.select([child.stdout], [], [], 15)[0]
+                not select.select([child.stdout], [], [], 30)[0]
                 or child.stdout.readline().strip() != b"SOURCE_READY"
             ):
-                raise RuntimeError(
-                    "未能安全配置代理。请检查远端 Bash 或 Zsh 启动文件。"
-                )
+                raise RuntimeError("未能安全配置代理。请检查远端设置、扩展目录和权限。")
             threading.Thread(
                 target=relay, args=(gate, mac_port, done), daemon=True
             ).start()
@@ -141,7 +149,7 @@ def lease(session, mac_port, preferred=0):
                 session.run(command("check", port), quiet=True).splitlines()[-1]
                 != "ENV_OK"
             ):
-                raise RuntimeError("SSH 会话未继承代理。")
+                raise RuntimeError("SSH 环境与分流模式不符，请清理旧会话后重连。")
             yield port, child
         finally:
             done.set()
@@ -149,7 +157,7 @@ def lease(session, mac_port, preferred=0):
                 if child is not None:
                     child.stdin.close()
                     try:
-                        child.wait(timeout=3)
+                        child.wait(timeout=6)
                     except subprocess.TimeoutExpired:
                         child.terminate()
                         try:

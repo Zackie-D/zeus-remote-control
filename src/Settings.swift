@@ -12,7 +12,7 @@ final class HostEditor: NSView {
     let key = NSTextField()
     let picker = NSButton(title: "选择…", target: nil, action: nil)
     let proxy = NSTextField()
-    let useProxy = NSButton(checkboxWithTitle: "自动供 VS Code 和 Codex 使用", target: nil, action: nil)
+    let useProxy = NSButton(checkboxWithTitle: "自动连接 · 仅 AI 插件", target: nil, action: nil)
     let hint = NSTextField(wrappingLabelWithString: "")
     let original: Host
 
@@ -58,6 +58,7 @@ final class HostEditor: NSView {
         useProxy.frame = NSRect(x: 184, y: 59, width: 232, height: 24)
         useProxy.font = .systemFont(ofSize: 12)
         useProxy.toolTip = "只对可信主机启用，远端本机的其他进程也可能使用该通道。"
+        useProxy.title = "自动连接 · " + host.preferredRoute.title
         useProxy.state = host.proxyEnabled == true ? .on : .off
         addSubview(useProxy)
         hint.font = .systemFont(ofSize: 12)
@@ -109,7 +110,10 @@ final class HostEditor: NSView {
         h.proxyPort = Int(trim(proxy)) ?? 0
         h.proxyEnabled = useProxy.state == .on ? true : (original.proxyEnabled == nil ? nil : false)
         try h.validate()
-        if !h.sameDestination(as: original) { h.id = Host().id }
+        if !h.sameDestination(as: original) {
+            h.id = Host().id
+            h.proxyMode = nil
+        }
         return h
     }
 }
@@ -155,7 +159,8 @@ extension Zeus {
                     guard
                         ask(
                             "允许远端使用 Mac 代理？",
-                            "只在可信主机上启用。\(h.endpoint) 上的其他本机进程也可能使用此通道。将为当前 SSH 会话临时配置代理，断开时清理。", ["取消", "允许"])
+                            "只在可信主机上启用。\(h.endpoint) 上的其他本机进程也可能使用此通道。\(h.preferredRoute.details)\n\n\(proxyDisclosure(h.preferredRoute))",
+                            ["取消", "允许"])
                             == 1
                     else { continue }
                 }

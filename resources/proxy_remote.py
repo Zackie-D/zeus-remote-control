@@ -6,7 +6,6 @@ import hashlib
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import select
 import shlex
@@ -16,6 +15,11 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+# proxy_local prepends dependencies for the self-contained SSH payload.
+if "__file__" in globals():
+    from app_routes import APP_MODES, APP_PATTERNS, ROUTE_BASE, AppRoutes, ports
 
 KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 LOCAL = ("localhost", "127.0.0.1", "::1")
@@ -85,15 +89,15 @@ def check_listener(port):
         )
 
 
-def choose_port(preferred=0):
-    ports = list(range(17897, 17908))
-    if preferred in ports:
-        ports.remove(preferred)
-        ports.insert(0, preferred)
-    for port in ports:
+def choose_port(preferred=0, mode="session"):
+    available = list(ports(mode))
+    if preferred in available:
+        available.remove(preferred)
+        available.insert(0, preferred)
+    for port in available:
         if not listeners(port):
             return port
-    raise RuntimeError("17897 至 17907 均被占用，未接管已有监听。")
+    raise RuntimeError("当前模式没有空闲端口，未接管已有监听。")
 
 
 def rc_block(connection, port, guard):
@@ -231,11 +235,11 @@ def env_file(rc, base, guard, block):
 
 
 @contextlib.contextmanager
-def scoped_env(home, shell, connection, port):
+def scoped_env(home, shell, connection, port, mode="session"):
     name = {"zsh": ".zshenv", "bash": ".bashrc"}.get(Path(shell).name)
-    if not name:
+    if not name and mode == "session":
         raise RuntimeError("远端代理注入支持 Bash 和 Zsh。")
-    files = [home / name]
+    files = [home / name] if name else []
     if name == ".bashrc":
         # OpenSSH runs a login shell when Remote-SSH sends the setup script
         # on stdin. Bash reads only the first available login profile.
@@ -253,15 +257,18 @@ def scoped_env(home, shell, connection, port):
         except BlockingIOError:
             raise RuntimeError("远端账号已有 Zeus 代理会话，未接管。")
         guard = base / os.urandom(12).hex()
-        block = rc_block(connection, port, guard)
-
+        routes = AppRoutes(home, base, guard, port, mode, put)
         with contextlib.ExitStack() as stack:
+            refresh = stack.enter_context(routes.apply())
             for rc in files:
                 recover(rc, base)
-                stack.enter_context(env_file(rc, base, guard, block))
+                if mode == "session":
+                    stack.enter_context(
+                        env_file(rc, base, guard, rc_block(connection, port, guard))
+                    )
             try:
-                guard.touch(mode=0o600)
-                yield
+                guard.touch(mode=0o600, exist_ok=False)
+                yield refresh
             finally:
                 guard.unlink(missing_ok=True)
 
@@ -272,8 +279,18 @@ def matches(env, port):
     )
 
 
-def process_report(port):
-    groups = {"VS Code Server": [], "扩展宿主": [], "Codex": []}
+MANAGED_URLS = {url(p) for mode in ROUTE_BASE for p in ports(mode)}
+
+
+def expected(env, port, mode, kind):
+    app = {"Codex": "codex", "Claude Code": "claude"}.get(kind)
+    if port and (mode == "session" or app in APP_MODES[mode]):
+        return matches(env, port)
+    return not any(env.get(k) in MANAGED_URLS for k in KEYS)
+
+
+def process_report(port, mode="session"):
+    groups = {"VS Code Server": [], "扩展宿主": [], "Codex": [], "Claude Code": []}
     for proc in Path("/proc").glob("[0-9]*"):
         try:
             if proc.stat().st_uid != os.getuid():
@@ -281,8 +298,15 @@ def process_report(port):
             exe = os.readlink(proc / "exe")
             if "/.vscode-server/" not in exe:
                 continue
-            if Path(exe).name == "codex":
+            binary = (
+                Path(exe)
+                .name.removesuffix(" (deleted)")
+                .removeprefix(".zeus-original-")
+            )
+            if binary == "codex":
                 kind = "Codex"
+            elif binary == "claude":
+                kind = "Claude Code"
             elif Path(exe).name.startswith("code-"):
                 kind = "VS Code Server"
             elif Path(exe).name == "node":
@@ -308,13 +332,7 @@ def process_report(port):
                     b"no_proxy",
                 ):
                     env[key.decode()] = val.decode(errors="replace")
-            groups[kind].append(
-                matches(env, port)
-                if port
-                else not any(
-                    env.get(k) == url(p) for k in KEYS for p in range(17897, 17908)
-                )
-            )
+            groups[kind].append(expected(env, port, mode, kind))
         except OSError:
             continue
     return groups
@@ -341,12 +359,30 @@ def head_test(port, site, path, retry=True):
         return site + "  连接失败 · " + type(e).__name__
 
 
-def report(port):
+def report(port, mode):
     if port:
         check_listener(port)
-        if not matches(os.environ, port):
+        if not expected(os.environ, port, mode, "SSH"):
             raise RuntimeError("当前 SSH 会话未继承托管代理，请重新连接。")
     print("远端回环端口 " + str(port) if port else "未启用 Zeus 代理，检测直连")
+    if port:
+        print("普通 SSH 终端 · " + ("使用代理" if mode == "session" else "不注入代理"))
+        print("以下为主动测试代理通道，不能证明所有应用都经过代理。")
+        if mode != "session":
+            root = Path.home() / ".vscode-server/extensions"
+            for app in APP_MODES[mode]:
+                found = any(
+                    p.with_name(".zeus-original-" + app).exists()
+                    for p in root.glob(APP_PATTERNS[app])
+                )
+                print(
+                    app
+                    + (
+                        " · 已设置启动入口"
+                        if found
+                        else " · 未发现兼容版本，请检查远端扩展"
+                    )
+                )
     targets = [
         ("auth.openai.com", "/oauth/token"),
         ("chatgpt.com", "/"),
@@ -356,7 +392,7 @@ def report(port):
         for line in pool.map(lambda item: head_test(port, *item), targets):
             print(line)
     print("HTTP 状态仅表示网络响应，未验证账号登录。")
-    groups = process_report(port)
+    groups = process_report(port, mode)
     for name, values in groups.items():
         print(
             name
@@ -373,7 +409,7 @@ def report(port):
         )
 
 
-def serve(port):
+def serve(port, mode):
     check_listener(port)
 
     def terminate(*_):
@@ -382,39 +418,46 @@ def serve(port):
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, terminate)
     with scoped_env(
-        Path.home(), os.environ["SHELL"], os.environ["SSH_CONNECTION"], port
-    ):
+        Path.home(), os.environ["SHELL"], os.environ["SSH_CONNECTION"], port, mode
+    ) as refresh:
         print("SOURCE_READY", flush=True)
         while True:
             if select.select([sys.stdin], [], [], 5)[0]:
                 break
             check_listener(port)
+            refresh()
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
         action = sys.argv[1]
+        mode = sys.argv[3]
+        if mode not in APP_MODES or (
+            mode == "off" and action in ("serve", "select", "check")
+        ):
+            raise ValueError("无效代理模式")
         if action == "select":
-            print(choose_port(int(sys.argv[2])))
+            print(choose_port(int(sys.argv[2]), mode))
         elif action == "status":
-            gateway = os.environ.get("ZEUS_PROXY_URL", "")
-            port = next((p for p in range(17897, 17908) if gateway == url(p)), 0)
+            port = int(sys.argv[2])
+            if port and port not in ports(mode):
+                raise ValueError("无效端口")
             if port:
                 check_listener(port)
-            groups = process_report(port)
+            groups = process_report(port, mode)
             print(json.dumps([port, [[sum(v), len(v)] for v in groups.values()]]))
         else:
             number = int(sys.argv[2])
-            if number and not 17897 <= number <= 17907:
+            if number and number not in ports(mode):
                 raise ValueError("无效端口")
             if action == "serve":
-                serve(number)
+                serve(number, mode)
             elif action == "check":
-                if not matches(os.environ, number):
+                if not expected(os.environ, number, mode, "SSH"):
                     raise RuntimeError("请核对 Shell 启动文件和 SSH 连接复用。")
                 print("ENV_OK")
             elif action == "diagnose":
-                report(number)
+                report(number, mode)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         sys.exit("代理配置失败。" + str(e))

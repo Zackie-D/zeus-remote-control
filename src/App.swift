@@ -17,6 +17,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var profiles = HostList()
     var paused = false
     var afterProxyReady: (() -> Void)?
+    var afterProxyUnavailable: (() -> Void)?
     var afterProxyClose: (() -> Void)?
     var installing = false
     var waitingFor: URL?
@@ -248,7 +249,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !quitting else { return }
         switch name {
         case "code": run("code")
-        case "ssh": whenProxyAvailable { [weak self] in self?.terminal("shell") }
+        case "ssh": terminalThroughProxyIfNeeded("shell")
         case "addHost": editHost(nil)
         case "editHost": editHost(active)
         case "removeHost": changeHost(nil)
@@ -283,7 +284,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "conda":
             if ask("配置 MuJoCo", "在当前主机下载 Miniforge 并创建独立的 mujoco 环境，已有环境将保留。", ["取消", "继续"]) == 1 {
-                whenProxyAvailable { [weak self] in self?.terminal("conda") }
+                terminalThroughProxyIfNeeded("conda")
             }
         case "repos-add": chooseWorkspace()
         case "repos-bind": chooseWorkspace(binding: true)
@@ -323,6 +324,8 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 run(name)
             }
         case "autoReport", "autoForce": run(name)
+        case let action where action.hasPrefix("route/"):
+            if let mode = ProxyMode(rawValue: String(action.dropFirst(6))) { chooseProxy(mode) }
         case "proxy": toggleProxy()
         case "diagnose": run("diagnose", [String(jobs["proxy"]?.proxyPort ?? 0)])
         case "moonlight":
@@ -370,9 +373,17 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
         jobs[name]?.disconnect()
         if pins.removeValue(forKey: name) != nil && clipboardSource == name { clearClipboard() }
     }
-    func run(_ name: String, _ extra: [String] = [], secret: String? = nil) {
+    func run(_ name: String, _ extra: [String] = [], secret: String? = nil, direct: Bool = false) {
         guard !quitting, let host = active, jobs[name] == nil else { return }
-        if ["code", "sync", "connect", "autoForce"].contains(name) && proxyPreference && !proxyOnline {
+        if !direct && ["code", "sync", "connect", "autoForce"].contains(name) && proxyPreference
+            && !proxyOnline
+        {
+            if name == "code" && jobs["proxy"] == nil {
+                afterProxyUnavailable = { [weak self] in
+                    guard let self, self.active == host else { return }
+                    self.run(name, extra, secret: secret, direct: true)
+                }
+            }
             whenProxyAvailable { [weak self] in self?.run(name, extra, secret: secret) }
             return
         }
@@ -404,10 +415,17 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if name == "proxy" {
                     if !self.menuVisible { self.rebuild() }
                     self.afterProxyReady = nil
+                    let fallback = self.afterProxyUnavailable
+                    self.afterProxyUnavailable = nil
                     let callback = self.afterProxyClose
                     self.afterProxyClose = nil
                     if self.quitting {
                         self.completeQuit()
+                        return
+                    }
+                    if let fallback, !job.stopped, !ok {
+                        let note = String(text.suffix(300)) + "\n可以只用 SSH 打开工作区。远程插件将使用已有网络配置，本次操作不会修改代理偏好。"
+                        if self.ask("Mac 代理未就绪", note, ["取消", "仅用 SSH 打开"]) == 1 { fallback() }
                         return
                     }
                     if job.stopped {
@@ -445,7 +463,7 @@ final class Zeus: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case "autoForce", "autoOff", "autoReport":
                     self.message((self.active?.name ?? "") + " · 自动适配", text)
                 case "check": self.showCheck(text)
-                case "diagnose": self.message("远程网络与进程环境", text)
+                case "diagnose": self.message(host.name + " · " + host.route.title, text)
                 case "sync":
                     self.message(
                         "VS Code 扩展已同步", "Ubuntu 的工作区扩展已匹配 Mac。可在 VS Code 中执行 Developer: Reload Window 加载更新。")

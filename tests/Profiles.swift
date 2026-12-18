@@ -14,6 +14,13 @@ import Foundation
             name: "Lab-PC", address: "192.0.2.50", port: 2022, user: "alice", key: "/tmp/example key")
         let b = Host(
             name: "cloud", address: "cloud.invalid", port: 2208, user: "bob", desktop: false, password: true)
+        var trusted = a
+        trusted.proxyEnabled = true
+        precondition(trusted.route == .ai && b.route == .off)
+        trusted.proxyMode = .codex
+        try store.save(HostList(hosts: [trusted, b], selected: trusted.id))
+        let routed = try store.load()
+        precondition(routed.active?.route == .codex && routed.hosts.last?.route == .off)
         let list = HostList(hosts: [a, b], selected: b.id)
         try store.save(list)
         try store.save(list)

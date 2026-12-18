@@ -1,6 +1,14 @@
 import AppKit
 
 extension Zeus {
+    func terminalThroughProxyIfNeeded(_ action: String) {
+        if active?.route == .session {
+            whenProxyAvailable { [weak self] in self?.terminal(action) }
+        } else {
+            terminal(action)
+        }
+    }
+
     func terminal(_ action: String) {
         guard let host = active else { return }
         let ws = NSWorkspace.shared
@@ -27,6 +35,7 @@ extension Zeus {
                 #!/bin/zsh -f
                 umask 077
                 export ZEUS_HOST=\(q(host.alias)) ZEUS_HOST_ID=\(q(host.id)) ZEUS_SSH_CONFIG=\(q(store.config.path))
+                export ZEUS_PROXY_MODE=\(q(host.route.rawValue))
                 export ZEUS_CODE=\(q(codePath))
                 export PYTHONDONTWRITEBYTECODE=1
                 cd "$HOME"

@@ -3,12 +3,13 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import subprocess as sp
 import tempfile
 import time
+from pathlib import Path
+
 import code_settings
 import proxy_local
 
@@ -251,12 +252,12 @@ def update(session, action="auto", settings=None):
             and 0 <= time.time() - prior.get("time", 0) < TTL
             and not prior.get("notice")
         )
-        req = dict(
-            alias=owner,
-            previous=None if custom else owned,
-            instance=prior.get("instance") if quick else None,
-            custom=custom,
-        )
+        req = {
+            "alias": owner,
+            "previous": None if custom else owned,
+            "instance": prior.get("instance") if quick else None,
+            "custom": custom,
+        }
         try:
             response = query(session, req)
             selected = response.get("cache")
@@ -347,15 +348,17 @@ def auto(session):
 def verify(session):
     if (session.state / "adapt-disabled").exists() or not session.control("check"):
         return
+    mode = os.environ.get("ZEUS_PROXY_MODE", "off")
+    active_port = int(os.environ.get("ZEUS_ACTIVE_PROXY_PORT", "0"))
     lines = session.run(
-        proxy_local.command("status"), quiet=True, timeout=10
+        proxy_local.command("status", active_port, mode), quiet=True, timeout=10
     ).splitlines()
     port, groups = json.loads(lines[-1])
-    if type(port) != int or (port and not 17897 <= port <= 17907):
+    if type(port) != int or port != active_port:
         return
     if (
         not isinstance(groups, list)
-        or len(groups) != 3
+        or len(groups) != 4
         or any(not isinstance(g, list) or len(g) != 2 for g in groups)
     ):
         return
@@ -363,7 +366,7 @@ def verify(session):
         return
     summary = "  ·  ".join(
         name + " " + (f"{ok}/{count}" if count else "未运行")
-        for name, (ok, count) in zip(["服务", "扩展宿主", "Codex"], groups)
+        for name, (ok, count) in zip(["服务", "扩展宿主", "Codex", "Claude Code"], groups)
     )
     route = f"端口 {port}" if port else "未使用 Zeus 代理"
     write(

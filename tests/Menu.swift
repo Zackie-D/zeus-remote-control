@@ -33,6 +33,7 @@ extension Zeus {
             let list = HostList(hosts: [trusted, cloud], selected: desktop.id)
             try activate(list, connect: false)
             let launch = Job("overview", host: trusted, store: store).process.environment
+            precondition(launch?["ZEUS_PROXY_MODE"] == "ai")
             precondition(launch?["ZEUS_HOST"] == trusted.name)
             precondition(launch?["ZEUS_HOST_ID"] == trusted.id)
             precondition(launch?["ZEUS_SSH_CONFIG"] == store.config.path)
@@ -47,6 +48,10 @@ extension Zeus {
             rebuild()
             precondition(compressionEnabled)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "SSH 传输压缩")?.state == .on)
+            let routes = menu.item(withTitle: "代理模式 · 仅 AI 插件")?.submenu
+            precondition(routes?.item(withTitle: "仅 AI 插件")?.state == .on)
+            precondition(routes?.item(withTitle: "开发会话")?.state == .off)
+            precondition(routes?.item(withTitle: "自定义 AI 插件")?.submenu?.numberOfItems == 2)
             precondition(menu.item(withTitle: "重新连接 Mac 代理") != nil)
             precondition(menu.item(withTitle: "诊断 VS Code 与代理…") != nil)
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") != nil)
@@ -60,6 +65,7 @@ extension Zeus {
             try activate(HostList(hosts: list.hosts, selected: cloud.id), connect: false)
             precondition(!proxyPreference && !compressionEnabled)
             precondition(menu.item(withTitle: "工具与设置")?.submenu?.item(withTitle: "SSH 传输压缩")?.state == .off)
+            precondition(menu.item(withTitle: "代理模式 · 关闭")?.submenu?.item(withTitle: "关闭")?.state == .on)
             precondition(menu.item(withTitle: "保持 Mac 代理通道") != nil)
             precondition(menu.item(withTitle: "Ubuntu 原生桌面") == nil)
             precondition(menu.item(withTitle: "SSH + VS Code 打开工作区")?.isEnabled == true)

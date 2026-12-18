@@ -5,9 +5,39 @@ extension Zeus {
         guard let job = jobs["proxy"] else { return false }
         return job.ready && !job.stopped && job.process.isRunning
     }
-    var proxyPreference: Bool { active?.proxyEnabled == true }
+    var proxyPreference: Bool { (active?.route ?? .off) != .off }
+
+    func proxyDisclosure(_ mode: ProxyMode) -> String {
+        mode == .session
+            ? "临时设置 Bash 或 Zsh 的启动环境，断开时恢复。"
+            : "Zeus 会临时管理该账号的远端 VS Code 代理设置和所选插件的启动入口，保留原程序，断开时恢复。插件启动的子进程也可能继承代理。"
+    }
+
+    func addRouteMenu() {
+        guard let host = active else { return }
+        let routes = NSMenu(title: "代理模式")
+        let custom = NSMenu(title: "自定义 AI 插件")
+        routes.autoenablesItems = false
+        custom.autoenablesItems = false
+        let idle = !busy && jobs["disconnect"] == nil && (jobs["proxy"] == nil || proxyOnline)
+        let row = add(menu, "代理模式 · " + host.route.title, "slider.horizontal.3", enabled: idle)
+        row.submenu = routes
+        row.toolTip = host.name + " · " + host.route.details
+        for mode in [ProxyMode.off, .ai, .codex, .claude, .extensions, .session] {
+            if mode == .codex {
+                let group = add(routes, "自定义 AI 插件", "checklist", enabled: idle)
+                group.submenu = custom
+                group.state = [.claude, .codex].contains(host.route) ? .on : .off
+            }
+            let list = [.codex, .claude].contains(mode) ? custom : routes
+            let entry = add(list, mode.title, "", "route/" + mode.rawValue, enabled: idle)
+            entry.toolTip = mode.details
+            entry.state = host.route == mode ? .on : .off
+        }
+    }
 
     func addProxyItems() {
+        addRouteMenu()
         let label: String
         if let job = jobs["proxy"] {
             if job.stopped {
@@ -22,39 +52,49 @@ extension Zeus {
         }
         let entry = add(
             menu, label, "network", "proxy",
-            enabled: !installing && jobs["code"] == nil && jobs["sync"] == nil
+            enabled: !busy && jobs["disconnect"] == nil
                 && (jobs["proxy"] == nil || proxyOnline))
         entry.state = proxyOnline ? .on : (jobs["proxy"] == nil ? .off : .mixed)
-        entry.toolTip = proxyOnline ? "点按关闭并取消当前主机的自动代理" : "仅在受信任的主机上为 VS Code、Codex 和远端工具启用"
+        entry.toolTip = proxyOnline ? "点按关闭并取消当前主机的自动代理" : "连接此主机上次选择的模式，首次默认仅 AI 插件"
         add(
             menu, jobs["diagnose"] == nil ? "诊断 VS Code 与代理…" : "正在检查远程网络…", "stethoscope", "diagnose",
             enabled: jobs["diagnose"] == nil && (jobs["proxy"] == nil || proxyOnline))
     }
 
     func toggleProxy() {
-        guard let host = active, let i = profiles.hosts.firstIndex(of: host) else { return }
-        let enable = jobs["proxy"] == nil
-        if enable && !proxyPreference {
+        guard let host = active else { return }
+        chooseProxy(jobs["proxy"] == nil ? host.preferredRoute : .off)
+    }
+
+    func chooseProxy(_ mode: ProxyMode) {
+        guard canChange(), let host = active, let i = profiles.hosts.firstIndex(of: host) else { return }
+        if host.route == mode {
+            if mode != .off && jobs["proxy"] == nil { run("proxy") }
+            return
+        }
+        if mode != .off && (host.route == .off || mode == .session || mode == .extensions) {
             let note =
-                "将 \(host.endpoint) 的远端回环端口转发到 Mac 的 127.0.0.1:\(host.proxyPort)，在该 SSH 会话的启动环境中临时配置代理。远端其他本机进程也可能访问通道。启用后快速连接与环境配置会自动建立通道。"
-            guard ask("信任这台主机使用 Mac 代理？", note, ["取消", "启用"]) == 1 else { return }
+                "\(host.endpoint) 的回环端口将转发到 Mac 的 127.0.0.1:\(host.proxyPort)。同机其他进程也可能访问此端口。\n\n\(mode.details)\n\(proxyDisclosure(mode))"
+            guard ask("为 \(host.name) 启用「\(mode.title)」？", note, ["取消", "启用"]) == 1 else { return }
         }
         var next = profiles
-        next.hosts[i].proxyEnabled = enable
-        do {
-            try store.save(next)
-            profiles = next
-        } catch {
+        next.hosts[i].proxyEnabled = mode != .off
+        if mode != .off { next.hosts[i].proxyMode = mode }
+        do { try store.save(next, validateOnly: true) } catch {
             message("代理设置未保存", error.localizedDescription)
             return
         }
-        if enable {
-            run("proxy")
-        } else {
-            afterProxyClose = { [weak self] in
-                self?.message("代理已关闭", "新会话已恢复原设置。正在运行的远程 VS Code 和 Codex 仍可能保留旧环境，请先保存工作，再重新连接。")
-            }
-            disconnect("proxy")
+        afterProxyStopped { [weak self] in
+            guard let self, self.active == host, !self.quitting else { return }
+            do {
+                try self.store.save(next)
+                self.profiles = next
+                self.rebuild()
+                if mode != .off { self.run("proxy") }
+                self.message(
+                    "\(host.name) · \(mode.title)",
+                    mode.details + "\n\n旧窗口和终端可能保留旧环境。请保存工作后重新打开远端窗口，并在「诊断 VS Code 与代理」中核对。")
+            } catch { self.message("代理设置未保存", error.localizedDescription) }
         }
     }
 
@@ -77,6 +117,7 @@ extension Zeus {
             return
         }
         afterProxyReady = nil
+        afterProxyUnavailable = nil
         afterProxyClose = finished
         disconnect("proxy")
     }
@@ -84,11 +125,12 @@ extension Zeus {
     func proxyStarted() {
         let callback = afterProxyReady
         afterProxyReady = nil
+        afterProxyUnavailable = nil
         if !menuVisible { rebuild() }
         callback?()
         if callback == nil && !preferences.bool(forKey: "serverTip") {
             preferences.set(true, forKey: "serverTip")
-            message("代理通道已就绪", "新启动的远程 VS Code 和 Codex 可继承代理。已有进程需要重新连接。请先保存工作，在「诊断 VS Code 与代理」中核对进程状态。")
+            message("代理通道已就绪", "请从顶栏打开远程工程。已有窗口可能保留旧环境，请先保存工作再重连，在「诊断 VS Code 与代理」中核对。")
         }
     }
 }

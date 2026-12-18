@@ -5,6 +5,31 @@ struct SetupError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
+enum ProxyMode: String, Codable, CaseIterable {
+    case off, ai, codex, claude, extensions, session
+
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .ai: return "仅 AI 插件"
+        case .codex: return "仅 Codex"
+        case .claude: return "仅 Claude Code"
+        case .extensions: return "VS Code 扩展"
+        case .session: return "开发会话"
+        }
+    }
+    var details: String {
+        switch self {
+        case .off: return "不建立 Mac 代理通道。"
+        case .ai: return "仅远端 Codex 与 Claude Code 插件的后台程序使用代理。"
+        case .codex: return "只给远端 Codex 插件的后台程序设置代理。"
+        case .claude: return "只给远端 Claude Code 插件的后台程序设置代理。"
+        case .extensions: return "AI 插件和遵循 VS Code HTTP 设置的远端扩展使用代理。普通终端不注入代理。"
+        case .session: return "同一 SSH 连接的终端、远程开发工具和插件都会继承代理变量。"
+        }
+    }
+}
+
 struct Host: Codable, Equatable {
     var id = String(UUID().uuidString.prefix(13)).lowercased().replacingOccurrences(of: "-", with: "")
     var name = ""
@@ -16,6 +41,10 @@ struct Host: Codable, Equatable {
     var key = ""
     var proxyPort = 7897
     var proxyEnabled: Bool? = nil
+    // Existing trusted hosts narrow to AI on upgrade. Never grant trust to new hosts.
+    var proxyMode: ProxyMode? = nil
+    var preferredRoute: ProxyMode { proxyMode.flatMap { $0 == .off ? nil : $0 } ?? .ai }
+    var route: ProxyMode { proxyEnabled == true ? preferredRoute : .off }
     // Name is public to OpenSSH and Remote-SSH. Only the stable ID owns state.
     var strictChecking: Bool? = nil
     var keepAliveInterval: Int? = nil

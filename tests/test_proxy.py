@@ -107,7 +107,7 @@ class ProxyTest(unittest.TestCase):
 
     def test_failed_setup_only_cancels_own_forward(self):
         session = Mock(base=["ssh"], alias="zeus-123456abcdef")
-        session.run.return_value = "17898"
+        session.run.return_value = "17908"
         child = Mock(stdout=io.BytesIO(b"FAILED\n"), stdin=io.BytesIO())
         with (
             patch.object(local, "check_proxy"),
@@ -119,12 +119,12 @@ class ProxyTest(unittest.TestCase):
                 self.fail("unverified relay")
         self.assertEqual([c.args[1] for c in mux.call_args_list], ["forward", "cancel"])
         spec = mux.call_args_list[0].args[2]
-        self.assertTrue(spec.startswith("127.0.0.1:17898:127.0.0.1:"))
+        self.assertTrue(spec.startswith("127.0.0.1:17908:127.0.0.1:"))
         self.assertEqual(spec, mux.call_args_list[1].args[2])
 
     def test_never_cancel_a_rejected_forward(self):
         session = Mock(base=["ssh"], alias="zeus-123456abcdef")
-        session.run.return_value = "17898"
+        session.run.return_value = "17908"
         with (
             patch.object(local, "check_proxy"),
             patch.object(local, "mux", side_effect=RuntimeError("denied")) as mux,
